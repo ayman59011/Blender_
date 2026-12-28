@@ -225,10 +225,15 @@ impl Engine {
                 InteractionMode::Object => "Object Mode".to_string(),
                 InteractionMode::Edit => "Edit Mode".to_string(),
                 InteractionMode::Sculpt => "Sculpt Mode".to_string(),
+                InteractionMode::VertexPaint => "Vertex Paint".to_string(),
+                InteractionMode::TexturePaint => "Texture Paint".to_string(),
             });
         }
         match mode {
             InteractionMode::Sculpt => self.enter_sculpt_mode(),
+            InteractionMode::VertexPaint | InteractionMode::TexturePaint => {
+                self.enter_paint_mode(mode)
+            }
             InteractionMode::Edit => {
                 if self.mode == InteractionMode::Sculpt {
                     self.exit_sculpt_mode_silent();

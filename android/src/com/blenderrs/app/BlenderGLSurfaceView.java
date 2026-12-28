@@ -134,7 +134,8 @@ public class BlenderGLSurfaceView extends GLSurfaceView {
         final float pressure = isStylus ? Math.max(0.1f, Math.min(1.0f, event.getPressure(0))) : 0.85f;
         final float tilt = isStylus ? Math.max(0f, Math.min(1.5f, event.getAxisValue(MotionEvent.AXIS_TILT, 0))) : 0f;
 
-        if (interactionMode == 2) {
+        if (interactionMode == 2 || interactionMode == 3 || interactionMode == 4) {
+            final boolean isPaint = interactionMode == 3 || interactionMode == 4;
             switch (action) {
                 case MotionEvent.ACTION_DOWN:
                     twoFingerActive = false;
@@ -142,7 +143,9 @@ public class BlenderGLSurfaceView extends GLSurfaceView {
                     downX = x;
                     downY = y;
                     queueRenderAction(() -> {
-                        boolean hit = NativeBridge.onSculptTouch(0, x, y, pressure, tilt, isEraser);
+                        boolean hit = isPaint
+                                ? NativeBridge.onPaintTouch(0, x, y, pressure)
+                                : NativeBridge.onSculptTouch(0, x, y, pressure, tilt, isEraser);
                         sculptStrokeActive = hit;
                         if (!hit) {
                             NativeBridge.onTouchDown(x, y);
@@ -153,7 +156,11 @@ public class BlenderGLSurfaceView extends GLSurfaceView {
                     if (!twoFingerActive) {
                         queueRenderAction(() -> {
                             if (sculptStrokeActive) {
-                                NativeBridge.onSculptTouch(1, x, y, pressure, tilt, isEraser);
+                                if (isPaint) {
+                                    NativeBridge.onPaintTouch(1, x, y, pressure);
+                                } else {
+                                    NativeBridge.onSculptTouch(1, x, y, pressure, tilt, isEraser);
+                                }
                             } else {
                                 NativeBridge.onTouchMove(x, y);
                             }
@@ -169,7 +176,11 @@ public class BlenderGLSurfaceView extends GLSurfaceView {
                         if (wasTwo) {
                             NativeBridge.onTouchTwoFingerEnd();
                         } else if (sculptStrokeActive) {
-                            NativeBridge.onSculptTouch(2, x, y, pressure, tilt, isEraser);
+                            if (isPaint) {
+                                NativeBridge.onPaintTouch(2, x, y, pressure);
+                            } else {
+                                NativeBridge.onSculptTouch(2, x, y, pressure, tilt, isEraser);
+                            }
                             sculptStrokeActive = false;
                         } else {
                             NativeBridge.onTouchUp(x, y);

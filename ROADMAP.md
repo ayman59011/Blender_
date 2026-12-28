@@ -152,22 +152,22 @@
 
 ---
 
-### المرحلة 7 (`v0.8`) — فك الإكساء (`UV Unwrap & UV Editor`)
+### المرحلة 7 (`v0.8`) — فك الإكساء (`UV Unwrap & UV Editor`) ✅ (مكتملة ضمن `v0.9.0`)
 *الهدف: تجهيز النماذج للخامات والألعاب والتصدير.*
-- طرق `UV Unwrap`: `Planar`, `Box (Cube)`, `Cylindrical`, `Spherical`, `Smart UV Project` (تقطيع تلقائي حسب الزاوية).
-- دعم **`Mark Seam` / `Clear Seam`** في `Edit Mode` وفك مبسط (`LSCM` / `ABF` خفيف).
-- شاشة **UV Editor ثنائية الأبعاد** (تقسيم الشاشة أو نافذة عائمة): عرض الـ UV Islands، تحريك/تدوير/تحجيم، `Pack Islands`, `Checker Texture` لاختبار التمدد.
-- دعم عدة قنوات UV (`UVMap`, `UVMap.001`).
+- [x] طرق `UV Unwrap` (`src/uv.rs`): `Planar`, `Box (Cube)`, `Cylindrical`, `Spherical`, `Smart UV Project` (تقطيع تلقائي حسب الزاوية).
+- [x] دعم **`Mark Seam` / `Clear Seam` / `Clear All`** في `Edit Mode` مع عرض الحواف بالأحمر وفك جُزر الـ UV (`SeamUnwrap` عبر تقسيم الجزر + إسقاط مستوٍ متعامد `best-plane conformal basis`، ومخطط لتحسينه مستقبلاً بـ `LSCM`/`ABF` كامل).
+- [x] شاشة **UV Editor ثنائية الأبعاد** (`UvEditorView.java` كنافذة عائمة): عرض الـ UV Islands كإطار سلكي فوق `Checker Texture`، تدوير/تحجيم، `Pack Islands` (`Shelf Packing`)، و`Checker Texture` لاختبار التمدد.
+- [x] دعم عدة قنوات UV (`UVMap`, `UVMap.001`) مع الحفظ/الاسترجاع ضمن صيغة `.brs` v4.
 
 ---
 
-### المرحلة 8 (`v0.9`) — التلوين ثلاثي الأبعاد (`Vertex Paint & Texture Paint`)
+### المرحلة 8 (`v0.9`) — التلوين ثلاثي الأبعاد (`Vertex Paint & Texture Paint`) ✅ (مكتملة ضمن `v0.9.0`)
 *الهدف: الرسم مباشرةً على سطح المجسم باللمس أو القلم.*
-- **Vertex Paint:** تلوين النقاط مباشرةً مع `Blend Modes` (`Mix`, `Add`, `Multiply`, `Erase`) ودعم الضغط والأقنعة.
-- **Texture Paint:** الرسم على صورة خامة مرتبطة بالـ UV مباشرةً في الـ 3D Viewport (مبني على `BVH` + `Barycentric Lookup`!).
-- فرش رسم بأشكال `Alpha`، منتقي ألوان (`Eyedropper`)، و**لوحة ألوان مفضلة (`Color Palettes`)**.
-- **`Flood Fill`، `Blur`، `Smear`، و`Symmetry Paint`**.
-- **خبز تلقائي بسيط (`Bake`):** `Ambient Occlusion` و`Normal` (من High-Poly إلى Low-Poly) و`Cavity Mask`.
+- [x] **Vertex Paint (`src/paint.rs`):** تلوين النقاط مباشرةً مع VBO ديناميكي منفصل (`layout(location=4)`) و`Blend Modes` (`Mix`, `Add`, `Multiply`, `Erase`) ودعم الضغط والأقنعة.
+- [x] **Texture Paint:** الرسم على خامة `RGBA8` (`256×256` افتراضياً) مرتبطة بالـ UV مباشرةً في الـ 3D Viewport (مبني على `BVH` + `Barycentric Lookup`!).
+- [x] فرش رسم بأشكال `Alpha` (`Soft`, `Hard`, `Square`, `Noise`)، منتقي ألوان (`Eyedropper`)، و**لوحة ألوان مفضلة (`Color Palettes` بـ 10 ألوان)**.
+- [x] **`Flood Fill`، `Blur`، `Smear`، و`Symmetry Paint (X/Y/Z)`**.
+- [x] **خبز تلقائي بسيط (`Bake`):** `Ambient Occlusion` و`Normal` (يدعم الخبز من High-Poly إلى Low-Poly عبر `BVH`) و`Cavity Mask`.
 
 ---
 

@@ -66,6 +66,9 @@ pub const COLLECTION_PALETTE: [[f32; 3]; 6] = [
 
 use crate::curves_gen::CurveData;
 use crate::modifiers::Modifier;
+use crate::paint::PaintTexture;
+use crate::uv::UvChannel;
+use std::collections::HashSet;
 
 #[derive(Clone, Debug)]
 pub struct SceneObject {
@@ -83,6 +86,13 @@ pub struct SceneObject {
     pub parent_id: Option<u32>,
     pub collection_id: u32,
     pub curve: Option<CurveData>,
+    // v0.8 UV & Seams
+    pub uv_seams: HashSet<(u32, u32)>,
+    pub uv_maps: Vec<UvChannel>,
+    pub active_uv: usize,
+    // v0.9 Vertex Paint & Texture Paint
+    pub vertex_colors: Vec<[f32; 3]>,
+    pub paint_tex: Option<PaintTexture>,
 }
 
 impl SceneObject {
@@ -126,6 +136,8 @@ pub enum InteractionMode {
     Object = 0,
     Edit = 1,
     Sculpt = 2,
+    VertexPaint = 3,
+    TexturePaint = 4,
 }
 
 impl InteractionMode {
@@ -133,6 +145,8 @@ impl InteractionMode {
         match v {
             1 => Self::Edit,
             2 => Self::Sculpt,
+            3 => Self::VertexPaint,
+            4 => Self::TexturePaint,
             _ => Self::Object,
         }
     }
@@ -766,6 +780,11 @@ impl Scene {
             parent_id: None,
             collection_id: 1,
             curve: None,
+            uv_seams: HashSet::new(),
+            uv_maps: Vec::new(),
+            active_uv: 0,
+            vertex_colors: Vec::new(),
+            paint_tex: None,
         };
         self.objects.push(obj);
         id
@@ -968,6 +987,11 @@ impl Scene {
                 parent_id: mapped_parent,
                 collection_id: src.collection_id,
                 curve: src.curve.clone(),
+                uv_seams: src.uv_seams.clone(),
+                uv_maps: src.uv_maps.clone(),
+                active_uv: src.active_uv,
+                vertex_colors: src.vertex_colors.clone(),
+                paint_tex: src.paint_tex.clone(),
             });
         }
 

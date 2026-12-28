@@ -52,6 +52,8 @@ struct MeshProgram {
     u_fill_color: GLint,
     u_selected: GLint,
     u_view_rot: GLint,
+    u_use_tex: GLint,
+    u_base_tex: GLint,
 }
 
 struct LineProgram {
@@ -118,6 +120,10 @@ pub struct Renderer {
     triad_vao: GLuint,
     triad_vbo: GLuint,
     triad_count: GLsizei,
+
+    checker_tex: GLuint,
+    gpu_textures: HashMap<u32, (u64, GLuint)>,
+    vcol_vbos: HashMap<u32, (u64, GLuint)>,
 
     /// Keyed by `Arc::as_ptr(&obj.mesh) as usize` so instanced objects share one GPU VBO/VAO!
     gpu_meshes: HashMap<usize, GpuMesh>,
@@ -202,6 +208,7 @@ precision highp float;
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec3 aNormal;
 layout(location = 2) in vec2 aUv;
+layout(location = 4) in vec3 aVColor;
 
 uniform mat4 uMvp;
 uniform mat4 uModel;
@@ -209,11 +216,15 @@ uniform mat3 uNormalMat;
 
 out vec3 vWorldPos;
 out vec3 vNormal;
+out vec2 vUv;
+out vec3 vColor;
 
 void main() {
     vec4 wp = uModel * vec4(aPos, 1.0);
     vWorldPos = wp.xyz;
     vNormal = normalize(uNormalMat * aNormal);
+    vUv = aUv;
+    vColor = aVColor;
     gl_Position = uMvp * vec4(aPos, 1.0);
 }
 "#;
@@ -222,6 +233,8 @@ const MESH_FS: &str = r#"#version 300 es
 precision highp float;
 in vec3 vWorldPos;
 in vec3 vNormal;
+in vec2 vUv;
+in vec3 vColor;
 
 uniform vec3 uEye;
 uniform vec3 uBaseColor;
@@ -234,6 +247,8 @@ uniform vec3 uLightColor;
 uniform vec3 uFillColor;
 uniform int uSelected;
 uniform mat3 uViewRot;
+uniform int uUseTex;
+uniform sampler2D uBaseTex;
 
 out vec4 fragColor;
 
@@ -250,28 +265,34 @@ void main() {
     float ndv = max(dot(N, V), 0.0);
     float rim = pow(1.0 - ndv, 3.0);
 
+    vec3 albedo = uBaseColor * vColor;
+    if (uUseTex == 1) {
+        vec3 texCol = texture(uBaseTex, vUv).rgb;
+        albedo = texCol * vColor;
+    }
+
     vec3 hemi = mix(vec3(0.14, 0.14, 0.16), vec3(0.32, 0.34, 0.38), N.y * 0.5 + 0.5);
 
     vec3 color;
     if (uMode == 0) {
         float wrap = max((dot(N, L) + 0.35) / 1.35, 0.0);
         float spec = pow(max(dot(N, H), 0.0), 28.0) * 0.25;
-        vec3 base = mix(uBaseColor, vec3(0.80, 0.80, 0.82), 0.35);
+        vec3 base = (uUseTex == 1) ? albedo : mix(albedo, vec3(0.80, 0.80, 0.82), 0.25);
         color = base * (hemi * 0.9 + uLightColor * wrap * 0.82 + uFillColor * ndl2 * 0.32)
               + vec3(spec)
               + rim * vec3(0.14, 0.15, 0.18);
     } else if (uMode == 1) {
         float r = clamp(uRoughness, 0.08, 1.0);
         float shininess = mix(128.0, 6.0, r * r);
-        vec3 f0 = mix(vec3(0.04), uBaseColor, uMetallic);
+        vec3 f0 = mix(vec3(0.04), albedo, uMetallic);
         vec3 fresnel = f0 + (1.0 - f0) * pow(1.0 - max(dot(H, V), 0.0), 5.0);
-        vec3 diffuse = uBaseColor * (1.0 - uMetallic * 0.85);
+        vec3 diffuse = albedo * (1.0 - uMetallic * 0.85);
         float specPow = pow(max(dot(N, H), 0.0), shininess) * mix(1.0, 0.12, r);
         vec3 spec2 = pow(max(dot(N, normalize(L2 + V)), 0.0), shininess * 0.6) * f0 * 0.35;
         color = diffuse * (hemi * 0.75 + uLightColor * ndl * 1.05 + uFillColor * ndl2 * 0.4)
               + fresnel * specPow * uLightColor * 1.2
               + spec2
-              + rim * mix(vec3(0.08), uBaseColor, uMetallic) * 0.35;
+              + rim * mix(vec3(0.08), albedo, uMetallic) * 0.35;
     } else if (uMode == 3) {
         // MatCap Terracotta Sculpting Clay (analytical view-space normal)
         vec3 vn = normalize(uViewRot * N);
@@ -681,11 +702,18 @@ fn build_edit_overlay_data(engine: &Engine) -> (Vec<f32>, Vec<f32>) {
         }
     }
 
+    let active_seams = engine
+        .edit_object_id
+        .and_then(|id| engine.scene.find(id))
+        .map(|o| &o.uv_seams);
+    let col_seam = [0.98, 0.16, 0.22, 1.0];
+
     // True polygon wireframe edges (no quad triangulation diagonals!)
     for ek in bm.edge_list() {
         let (Some(va), Some(vb)) = (bm.verts.get(ek.0 as usize), bm.verts.get(ek.1 as usize)) else {
             continue;
         };
+        let is_seam = active_seams.is_some_and(|s| s.contains(&ek));
         let col = if engine.edit_element == SelectElement::Edge && engine.edit_active_edge == Some(ek) {
             col_active_edge
         } else if (engine.edit_element == SelectElement::Edge && engine.edit_sel_edges.contains(&ek))
@@ -695,6 +723,8 @@ fn build_edit_overlay_data(engine: &Engine) -> (Vec<f32>, Vec<f32>) {
                 && engine.edit_sel_verts.contains(&ek.1))
         {
             col_sel_edge
+        } else if is_seam {
+            col_seam
         } else {
             col_edge
         };
@@ -800,6 +830,8 @@ impl Renderer {
             u_fill_color: uniform_loc(mesh_id, "uFillColor"),
             u_selected: uniform_loc(mesh_id, "uSelected"),
             u_view_rot: uniform_loc(mesh_id, "uViewRot"),
+            u_use_tex: uniform_loc(mesh_id, "uUseTex"),
+            u_base_tex: uniform_loc(mesh_id, "uBaseTex"),
         };
 
         let line_prog = LineProgram {
@@ -854,6 +886,9 @@ impl Renderer {
         push_line(&mut triad_data, Vec3::ZERO, Vec3::Z, [0.30, 0.56, 1.00, 1.0]);
         let (triad_vao, triad_vbo, triad_count) = create_line_vao(&triad_data);
 
+        let checker_rgba = crate::uv::make_checker_rgba(256);
+        let checker_tex = Self::upload_rgba_texture(0, 256, 256, &checker_rgba);
+
         unsafe {
             glEnable(GL_DEPTH_TEST);
             glDepthFunc(GL_LEQUAL);
@@ -861,7 +896,7 @@ impl Renderer {
             glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
         }
 
-        log_info("OpenGL ES 3.0 Renderer v0.7.0 initialized successfully");
+        log_info("OpenGL ES 3.0 Renderer v0.9.0 initialized successfully");
 
         Ok(Self {
             mesh_prog,
@@ -899,6 +934,9 @@ impl Renderer {
             triad_vao,
             triad_vbo,
             triad_count,
+            checker_tex,
+            gpu_textures: HashMap::new(),
+            vcol_vbos: HashMap::new(),
             gpu_meshes: HashMap::new(),
         })
     }
@@ -969,6 +1007,34 @@ impl Renderer {
         }
     }
 
+    fn upload_rgba_texture(existing: GLuint, width: u32, height: u32, pixels: &[u8]) -> GLuint {
+        unsafe {
+            let mut tex = existing;
+            if tex == 0 {
+                glGenTextures(1, &mut tex);
+            }
+            glBindTexture(GL_TEXTURE_2D, tex);
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR as GLint);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR as GLint);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT as GLint);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT as GLint);
+            glTexImage2D(
+                GL_TEXTURE_2D,
+                0,
+                GL_RGBA as GLint,
+                width as GLsizei,
+                height as GLsizei,
+                0,
+                GL_RGBA,
+                GL_UNSIGNED_BYTE,
+                pixels.as_ptr() as *const c_void,
+            );
+            glBindTexture(GL_TEXTURE_2D, 0);
+            tex
+        }
+    }
+
     fn sync_gpu_meshes(&mut self, engine: &Engine) {
         let alive: HashSet<usize> = engine
             .scene
@@ -976,11 +1042,28 @@ impl Renderer {
             .iter()
             .map(|o| Arc::as_ptr(&o.mesh) as usize)
             .collect();
+        let alive_ids: HashSet<u32> = engine.scene.objects.iter().map(|o| o.id).collect();
         self.gpu_meshes.retain(|key, gpu| {
             if alive.contains(key) {
                 true
             } else {
                 gpu.destroy();
+                false
+            }
+        });
+        self.gpu_textures.retain(|id, &mut (_, tex)| {
+            if alive_ids.contains(id) {
+                true
+            } else {
+                unsafe { glDeleteTextures(1, &tex) };
+                false
+            }
+        });
+        self.vcol_vbos.retain(|id, &mut (_, vbo)| {
+            if alive_ids.contains(id) {
+                true
+            } else {
+                unsafe { glDeleteBuffers(1, &vbo) };
                 false
             }
         });
@@ -996,6 +1079,40 @@ impl Renderer {
                 }
                 let gpu = Self::upload_mesh(&obj.mesh);
                 self.gpu_meshes.insert(key, gpu);
+            }
+            if let Some(ref tex) = obj.paint_tex {
+                let need_tex = self
+                    .gpu_textures
+                    .get(&obj.id)
+                    .is_none_or(|&(rev, _)| rev != tex.revision);
+                if need_tex {
+                    let prev = self.gpu_textures.get(&obj.id).map(|&(_, id)| id).unwrap_or(0);
+                    let id = Self::upload_rgba_texture(prev, tex.width, tex.height, &tex.pixels);
+                    self.gpu_textures.insert(obj.id, (tex.revision, id));
+                }
+            }
+            if !obj.vertex_colors.is_empty() && obj.vertex_colors.len() == obj.mesh.vertices.len() {
+                let need_vc = self
+                    .vcol_vbos
+                    .get(&obj.id)
+                    .is_none_or(|&(rev, _)| rev != obj.mesh.revision);
+                if need_vc {
+                    let vbo = self.vcol_vbos.get(&obj.id).map(|&(_, b)| b).unwrap_or_else(|| {
+                        let mut b = 0;
+                        unsafe { glGenBuffers(1, &mut b) };
+                        b
+                    });
+                    unsafe {
+                        glBindBuffer(GL_ARRAY_BUFFER, vbo);
+                        glBufferData(
+                            GL_ARRAY_BUFFER,
+                            (obj.vertex_colors.len() * size_of::<[f32; 3]>()) as GLsizeiptr,
+                            obj.vertex_colors.as_ptr() as *const c_void,
+                            GL_DYNAMIC_DRAW,
+                        );
+                    }
+                    self.vcol_vbos.insert(obj.id, (obj.mesh.revision, vbo));
+                }
             }
         }
     }
@@ -1208,7 +1325,32 @@ impl Renderer {
                     glUniform1f(self.mesh_prog.u_roughness, obj.material.roughness);
                     glUniform1i(self.mesh_prog.u_selected, if engine.scene.is_selected(obj.id) { 1 } else { 0 });
 
+                    // Bind UV Checker (when toggled) or object's painted/baked texture
+                    let tex_id = if engine.show_uv_checker {
+                        self.checker_tex
+                    } else if let Some(&(_, tid)) = self.gpu_textures.get(&obj.id) {
+                        tid
+                    } else {
+                        0
+                    };
+                    if tex_id != 0 {
+                        glActiveTexture(GL_TEXTURE0);
+                        glBindTexture(GL_TEXTURE_2D, tex_id);
+                        glUniform1i(self.mesh_prog.u_base_tex, 0);
+                        glUniform1i(self.mesh_prog.u_use_tex, 1);
+                    } else {
+                        glUniform1i(self.mesh_prog.u_use_tex, 0);
+                    }
+
                     glBindVertexArray(gpu.vao);
+                    if let Some(&(_, vb)) = self.vcol_vbos.get(&obj.id) {
+                        glBindBuffer(GL_ARRAY_BUFFER, vb);
+                        glEnableVertexAttribArray(4);
+                        glVertexAttribPointer(4, 3, GL_FLOAT, GL_FALSE, 0, ptr::null());
+                    } else {
+                        glDisableVertexAttribArray(4);
+                        glVertexAttrib3f(4, 1.0, 1.0, 1.0);
+                    }
                     glDrawElements(GL_TRIANGLES, gpu.index_count, GL_UNSIGNED_INT, ptr::null());
                 }
                 glBindVertexArray(0);
@@ -1515,7 +1657,16 @@ impl Drop for Renderer {
         for gpu in self.gpu_meshes.values() {
             gpu.destroy();
         }
+        for &(_, tex) in self.gpu_textures.values() {
+            unsafe { glDeleteTextures(1, &tex) };
+        }
+        for &(_, vbo) in self.vcol_vbos.values() {
+            unsafe { glDeleteBuffers(1, &vbo) };
+        }
         unsafe {
+            if self.checker_tex != 0 {
+                glDeleteTextures(1, &self.checker_tex);
+            }
             glDeleteProgram(self.mesh_prog.id);
             glDeleteProgram(self.line_prog.id);
             glDeleteProgram(self.outline_prog.id);

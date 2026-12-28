@@ -76,14 +76,20 @@ public class MainActivity extends Activity {
     private LinearLayout modifierSection;
     private LinearLayout modifiersList;
     private LinearLayout sculptSection;
+    private LinearLayout uvSection;
+    private LinearLayout paintSection;
+    private LinearLayout uvOverlayPanel;
+    private UvEditorView uvEditorView;
     private TextView hudPill;
     private TextView statusText;
     private TextView statsText;
     private TextView transformReadout;
     private TextView editStatsBadge;
     private TextView sculptStatsBadge;
+    private TextView uvStatsBadge;
 
     private TextView modeToggleBtn;
+    private TextView uvToggleBtn;
     private TextView propRailBtn;
     private TextView orthoBtn;
     private TextView upAxisBtn;
@@ -103,6 +109,26 @@ public class MainActivity extends Activity {
     private final TextView[] falloffBtns = new TextView[4];
     private final TextView[] brushBtns = new TextView[12];
     private final TextView[] symBtns = new TextView[4]; // X, Y, Z, Rad
+    private final TextView[] paintToolBtns = new TextView[5];
+    private final TextView[] paintBlendBtns = new TextView[4];
+    private final TextView[] paintAlphaBtns = new TextView[4];
+    private final TextView[] paintSymBtns = new TextView[3];
+
+    private CheckBox uvCheckerBox;
+    private SeekBar paintRadiusBar;
+    private SeekBar paintStrengthBar;
+    private CheckBox paintPressureBox;
+    private boolean curUvChecker = false;
+    private float[] curPaintColor = new float[]{0.95f, 0.42f, 0.14f};
+    private float curPaintRadius = 0.45f;
+    private float curPaintStrength = 0.75f;
+    private int curPaintBlend = 0;
+    private int curPaintAlpha = 0;
+    private int curPaintTool = 0;
+    private boolean curPaintSymX = true;
+    private boolean curPaintSymY = false;
+    private boolean curPaintSymZ = false;
+    private boolean curPaintPressure = true;
 
     private SeekBar sculptRadiusBar;
     private SeekBar sculptStrengthBar;
@@ -237,6 +263,11 @@ public class MainActivity extends Activity {
         View bottomBar = buildBottomBar();
         applyChromeDir(bottomBar);
         root.addView(bottomBar);
+
+        // 6b. Floating 2D UV Editor window (v0.8)
+        uvOverlayPanel = buildUvEditorPanel();
+        uvOverlayPanel.setVisibility(View.GONE);
+        root.addView(uvOverlayPanel);
 
         // 7. Radial Pie Menu overlay (long-press viewport)
         pieMenu = new PieMenuView(this);
@@ -475,8 +506,18 @@ public class MainActivity extends Activity {
         modeToggleBtn = chipButton(Strings.modeObj(), COL_BTN, COL_TEXT);
         modeToggleBtn.setTypeface(Typeface.DEFAULT_BOLD);
         modeToggleBtn.setOnClickListener(v ->
-                runResultAndSync(() -> NativeBridge.setInteractionMode((curMode + 1) % 3)));
+                runResultAndSync(() -> NativeBridge.setInteractionMode((curMode + 1) % 5)));
         row.addView(modeToggleBtn);
+
+        uvToggleBtn = chipButton(Strings.uvBtn(), COL_BTN, COL_CYAN);
+        uvToggleBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        uvToggleBtn.setOnClickListener(v -> {
+            boolean show = uvOverlayPanel.getVisibility() != View.VISIBLE;
+            uvOverlayPanel.setVisibility(show ? View.VISIBLE : View.GONE);
+            highlightChip(uvToggleBtn, show);
+            if (show) refreshUvEditor();
+        });
+        row.addView(uvToggleBtn);
 
         addDivider(row, true);
 
@@ -1147,6 +1188,193 @@ public class MainActivity extends Activity {
         sculptSection.addView(remeshBtn);
         content.addView(sculptSection);
 
+        // --- UV UNWRAP & CHANNELS (v0.8) ---
+        uvSection = new LinearLayout(this);
+        uvSection.setOrientation(LinearLayout.VERTICAL);
+        uvSection.addView(sectionHeader(Strings.secUv()));
+
+        uvStatsBadge = new TextView(this);
+        uvStatsBadge.setTextColor(COL_CYAN);
+        uvStatsBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.2f);
+        uvStatsBadge.setTypeface(Typeface.MONOSPACE);
+        uvStatsBadge.setPadding(dp(6), dp(2), dp(6), dp(4));
+        uvSection.addView(uvStatsBadge);
+
+        uvSection.addView(buttonGrid(Strings.uvMethods(), 3, idx -> {
+            runResultAndSync(() -> NativeBridge.uvUnwrap(idx));
+            if (uvOverlayPanel != null && uvOverlayPanel.getVisibility() == View.VISIBLE) {
+                refreshUvEditor();
+            }
+        }, 0xFF283A47));
+
+        String[] uvOps = {
+                Strings.uvPack(), Strings.markSeam(), Strings.clearSeam(),
+                Strings.addUvMap(), Strings.nextUvMap()
+        };
+        uvSection.addView(buttonGrid(uvOps, 3, idx -> {
+            switch (idx) {
+                case 0: runResultAndSync(() -> NativeBridge.uvPack(0.025f)); break;
+                case 1: runResultAndSync(() -> NativeBridge.seamAction(0)); break;
+                case 2: runResultAndSync(() -> NativeBridge.seamAction(1)); break;
+                case 3: runResultAndSync(() -> NativeBridge.uvChannelAction(0)); break;
+                case 4: runResultAndSync(() -> NativeBridge.uvChannelAction(1)); break;
+                default: break;
+            }
+            if (uvOverlayPanel != null && uvOverlayPanel.getVisibility() == View.VISIBLE) {
+                refreshUvEditor();
+            }
+        }, 0xFF2C3440));
+
+        uvCheckerBox = new CheckBox(this);
+        uvCheckerBox.setText(Strings.uvChecker());
+        uvCheckerBox.setTextColor(COL_ORANGE);
+        uvCheckerBox.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        uvCheckerBox.setOnClickListener(v -> {
+            curUvChecker = uvCheckerBox.isChecked();
+            if (uvEditorView != null) uvEditorView.setShowChecker(curUvChecker);
+            runAndSync(() -> NativeBridge.setUvChecker(curUvChecker));
+        });
+        uvSection.addView(uvCheckerBox);
+        content.addView(uvSection);
+
+        // --- PAINT & BAKE (v0.9) ---
+        paintSection = new LinearLayout(this);
+        paintSection.setOrientation(LinearLayout.VERTICAL);
+        paintSection.setVisibility(View.GONE);
+        paintSection.addView(sectionHeader(Strings.secPaint()));
+
+        LinearLayout ptRow = new LinearLayout(this);
+        ptRow.setOrientation(LinearLayout.HORIZONTAL);
+        String[] ptNames = Strings.paintTools();
+        for (int i = 0; i < ptNames.length; i++) {
+            final int tid = i;
+            TextView tb = chipButton(ptNames[i], COL_BTN, COL_TEXT);
+            tb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f);
+            tb.setOnClickListener(v -> { curPaintTool = tid; pushPaintSettings(); syncState(); });
+            paintToolBtns[i] = tb;
+            ptRow.addView(tb, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        }
+        paintSection.addView(ptRow);
+
+        LinearLayout blRow = new LinearLayout(this);
+        blRow.setOrientation(LinearLayout.HORIZONTAL);
+        String[] blNames = Strings.blendModes();
+        for (int i = 0; i < blNames.length; i++) {
+            final int bid = i;
+            TextView bb = chipButton(blNames[i], COL_BTN, COL_TEXT);
+            bb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
+            bb.setOnClickListener(v -> { curPaintBlend = bid; pushPaintSettings(); syncState(); });
+            paintBlendBtns[i] = bb;
+            blRow.addView(bb, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        }
+        paintSection.addView(blRow);
+
+        LinearLayout alRow = new LinearLayout(this);
+        alRow.setOrientation(LinearLayout.HORIZONTAL);
+        String[] alNames = Strings.alphaModes();
+        for (int i = 0; i < alNames.length; i++) {
+            final int aid = i;
+            TextView ab = chipButton(alNames[i], COL_BTN, COL_TEXT);
+            ab.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
+            ab.setOnClickListener(v -> { curPaintAlpha = aid; pushPaintSettings(); syncState(); });
+            paintAlphaBtns[i] = ab;
+            alRow.addView(ab, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        }
+        paintSection.addView(alRow);
+
+        // Paint Color Palette Swatches (10 rich swatches)
+        float[][] paintPal = {
+                {0.95f, 0.42f, 0.14f}, {0.92f, 0.22f, 0.25f}, {0.96f, 0.80f, 0.22f}, {0.26f, 0.82f, 0.42f}, {0.20f, 0.62f, 0.96f},
+                {0.62f, 0.34f, 0.94f}, {0.92f, 0.92f, 0.95f}, {0.48f, 0.36f, 0.26f}, {0.28f, 0.30f, 0.35f}, {0.08f, 0.08f, 0.10f},
+        };
+        LinearLayout pal1 = new LinearLayout(this);
+        LinearLayout pal2 = new LinearLayout(this);
+        for (int i = 0; i < paintPal.length; i++) {
+            final float[] pc = paintPal[i];
+            View sw = new View(this);
+            int rgb = Color.rgb((int) (pc[0] * 255), (int) (pc[1] * 255), (int) (pc[2] * 255));
+            sw.setBackground(roundBox(rgb, dp(5), 0x55FFFFFF));
+            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, dp(22), 1f);
+            slp.setMargins(dp(2), dp(2), dp(2), dp(2));
+            sw.setLayoutParams(slp);
+            sw.setOnClickListener(v -> {
+                curPaintColor = new float[]{pc[0], pc[1], pc[2]};
+                pushPaintSettings();
+                syncState();
+            });
+            if (i < 5) pal1.addView(sw); else pal2.addView(sw);
+        }
+        paintSection.addView(pal1);
+        paintSection.addView(pal2);
+
+        paintSection.addView(smallLabel(Strings.brushRadius()));
+        paintRadiusBar = new SeekBar(this);
+        paintRadiusBar.setMax(29); // 0.1 .. 3.0
+        paintRadiusBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onStartTrackingTouch(SeekBar s) {}
+            @Override public void onProgressChanged(SeekBar s, int p, boolean fromUser) {
+                if (!updatingSliders && fromUser) {
+                    curPaintRadius = 0.1f + p / 10f;
+                    pushPaintSettings();
+                }
+            }
+            @Override public void onStopTrackingTouch(SeekBar s) { syncState(); }
+        });
+        paintSection.addView(paintRadiusBar);
+
+        paintSection.addView(smallLabel(Strings.brushStrength()));
+        paintStrengthBar = new SeekBar(this);
+        paintStrengthBar.setMax(100);
+        paintStrengthBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onStartTrackingTouch(SeekBar s) {}
+            @Override public void onProgressChanged(SeekBar s, int p, boolean fromUser) {
+                if (!updatingSliders && fromUser) {
+                    curPaintStrength = Math.max(0.02f, p / 100f);
+                    pushPaintSettings();
+                }
+            }
+            @Override public void onStopTrackingTouch(SeekBar s) { syncState(); }
+        });
+        paintSection.addView(paintStrengthBar);
+
+        LinearLayout psymRow = new LinearLayout(this);
+        psymRow.setOrientation(LinearLayout.HORIZONTAL);
+        String[] psLabels = {"Sym X", "Sym Y", "Sym Z"};
+        for (int i = 0; i < 3; i++) {
+            final int si = i;
+            TextView sb = chipButton(psLabels[i], COL_BTN, COL_TEXT);
+            sb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
+            sb.setOnClickListener(v -> {
+                if (si == 0) curPaintSymX = !curPaintSymX;
+                else if (si == 1) curPaintSymY = !curPaintSymY;
+                else curPaintSymZ = !curPaintSymZ;
+                pushPaintSettings();
+                syncState();
+            });
+            paintSymBtns[i] = sb;
+            psymRow.addView(sb, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        }
+        paintSection.addView(psymRow);
+
+        paintPressureBox = new CheckBox(this);
+        paintPressureBox.setText(Strings.sculptPressure());
+        paintPressureBox.setTextColor(COL_TEXT);
+        paintPressureBox.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        paintPressureBox.setOnClickListener(v -> {
+            curPaintPressure = paintPressureBox.isChecked();
+            pushPaintSettings();
+            syncState();
+        });
+        paintSection.addView(paintPressureBox);
+
+        TextView fillBtn = fullWidthButton(Strings.paintTools()[4], 0xFF5A3D22, 0xFFFFE5B8);
+        fillBtn.setOnClickListener(v -> runResultAndSync(NativeBridge::paintFillAll));
+        paintSection.addView(fillBtn);
+
+        paintSection.addView(buttonGrid(Strings.bakeModes(), 3, idx ->
+                runResultAndSync(() -> NativeBridge.bakeTexture(idx, 128)), 0xFF3E2E4A));
+        content.addView(paintSection);
+
         // --- MATERIAL ---
         content.addView(sectionHeader(Strings.secMaterial()));
         LinearLayout swatchRow1 = new LinearLayout(this);
@@ -1315,8 +1543,12 @@ public class MainActivity extends Activity {
 
             boolean inEdit = curMode == 1;
             boolean inSculpt = curMode == 2;
+            boolean inVpt = curMode == 3;
+            boolean inTpt = curMode == 4;
+            boolean inPaint = inVpt || inTpt;
             boolean inObj = curMode == 0;
-            String modeTag = inEdit && !editStats.isEmpty() ? ("  |  " + editStats) : (inSculpt ? "  |  SCULPT" : "");
+            String modeTag = inEdit && !editStats.isEmpty() ? ("  |  " + editStats)
+                    : (inSculpt ? "  |  SCULPT" : (inVpt ? "  |  VPAINT" : (inTpt ? "  |  TPAINT" : "")));
             statsText.setText(String.format(Locale.US,
                     "Obj:%d  Sel:%d  V:%d  T:%d  [%s]%s  %d FPS",
                     count, selCount, verts, tris, selName.isEmpty() ? "-" : selName, modeTag, fps));
@@ -1324,10 +1556,14 @@ public class MainActivity extends Activity {
 
             glView.setCurrentTool(tool);
             glView.setInteractionMode(curMode);
-            modeToggleBtn.setText(inEdit ? Strings.modeEdit() : (inSculpt ? Strings.modeSculpt() : Strings.modeObj()));
-            if (inSculpt) {
-                modeToggleBtn.setBackground(roundBox(0xFF1F4E5F, dp(6), COL_CYAN));
-                modeToggleBtn.setTextColor(COL_CYAN);
+            String modeLabel = inEdit ? Strings.modeEdit()
+                    : (inSculpt ? Strings.modeSculpt()
+                    : (inVpt ? Strings.modeVertexPaint()
+                    : (inTpt ? Strings.modeTexPaint() : Strings.modeObj())));
+            modeToggleBtn.setText(modeLabel);
+            if (inSculpt || inPaint) {
+                modeToggleBtn.setBackground(roundBox(inPaint ? 0xFF4F2B5A : 0xFF1F4E5F, dp(6), inPaint ? 0xFFE680FF : COL_CYAN));
+                modeToggleBtn.setTextColor(inPaint ? 0xFFFFB8FF : COL_CYAN);
             } else {
                 highlightChip(modeToggleBtn, inEdit);
             }
@@ -1335,24 +1571,58 @@ public class MainActivity extends Activity {
             for (int i = 0; i < 3; i++) highlightChip(editElemBtns[i], i == curEditElem);
             highlightChip(propRailBtn, curPropEnabled);
 
-            if (editModeSection != null) {
-                editModeSection.setVisibility(inEdit ? View.VISIBLE : View.GONE);
+            if (editModeSection != null) editModeSection.setVisibility(inEdit ? View.VISIBLE : View.GONE);
+            if (advancedSection != null) advancedSection.setVisibility(inObj ? View.VISIBLE : View.GONE);
+            if (modifierSection != null) modifierSection.setVisibility(inObj ? View.VISIBLE : View.GONE);
+            if (sculptSection != null) sculptSection.setVisibility(inSculpt ? View.VISIBLE : View.GONE);
+            if (uvSection != null) uvSection.setVisibility((inObj || inEdit) ? View.VISIBLE : View.GONE);
+            if (paintSection != null) paintSection.setVisibility(inPaint ? View.VISIBLE : View.GONE);
+            if (activeCurveSection != null) activeCurveSection.setVisibility(inObj && curHasCurve ? View.VISIBLE : View.GONE);
+            if (editStatsBadge != null) editStatsBadge.setText(editStats);
+
+            JSONObject uvObj = s.optJSONObject("uv");
+            if (uvObj != null) {
+                curUvChecker = uvObj.optBoolean("checker", false);
+                if (uvStatsBadge != null) {
+                    uvStatsBadge.setText(String.format(Locale.US,
+                            "%s (%d/%d)  |  Seams: %d",
+                            uvObj.optString("name", "UVMap"),
+                            uvObj.optInt("active", 0) + 1,
+                            uvObj.optInt("count", 1),
+                            uvObj.optInt("seams", 0)));
+                }
+                if (uvEditorView != null) uvEditorView.setShowChecker(curUvChecker);
             }
-            if (advancedSection != null) {
-                advancedSection.setVisibility(inObj ? View.VISIBLE : View.GONE);
+
+            JSONObject pObj = s.optJSONObject("paint");
+            if (pObj != null) {
+                JSONArray pc = pObj.optJSONArray("color");
+                if (pc != null && pc.length() == 3) {
+                    curPaintColor = new float[]{(float) pc.optDouble(0), (float) pc.optDouble(1), (float) pc.optDouble(2)};
+                }
+                curPaintRadius = (float) pObj.optDouble("radius", 0.45);
+                curPaintStrength = (float) pObj.optDouble("strength", 0.75);
+                curPaintBlend = pObj.optInt("blend", 0);
+                curPaintAlpha = pObj.optInt("alpha", 0);
+                curPaintTool = pObj.optInt("tool", 0);
+                curPaintSymX = pObj.optBoolean("symX", true);
+                curPaintSymY = pObj.optBoolean("symY", false);
+                curPaintSymZ = pObj.optBoolean("symZ", false);
+                curPaintPressure = pObj.optBoolean("pressure", true);
             }
-            if (modifierSection != null) {
-                modifierSection.setVisibility(inObj ? View.VISIBLE : View.GONE);
-            }
-            if (sculptSection != null) {
-                sculptSection.setVisibility(inSculpt ? View.VISIBLE : View.GONE);
-            }
-            if (activeCurveSection != null) {
-                activeCurveSection.setVisibility(inObj && curHasCurve ? View.VISIBLE : View.GONE);
-            }
-            if (editStatsBadge != null) {
-                editStatsBadge.setText(editStats);
-            }
+
+            updatingSliders = true;
+            if (uvCheckerBox != null) uvCheckerBox.setChecked(curUvChecker);
+            for (int i = 0; i < paintToolBtns.length; i++) if (paintToolBtns[i] != null) highlightChip(paintToolBtns[i], i == curPaintTool);
+            for (int i = 0; i < paintBlendBtns.length; i++) if (paintBlendBtns[i] != null) highlightChip(paintBlendBtns[i], i == curPaintBlend);
+            for (int i = 0; i < paintAlphaBtns.length; i++) if (paintAlphaBtns[i] != null) highlightChip(paintAlphaBtns[i], i == curPaintAlpha);
+            if (paintSymBtns[0] != null) highlightChip(paintSymBtns[0], curPaintSymX);
+            if (paintSymBtns[1] != null) highlightChip(paintSymBtns[1], curPaintSymY);
+            if (paintSymBtns[2] != null) highlightChip(paintSymBtns[2], curPaintSymZ);
+            if (paintRadiusBar != null) paintRadiusBar.setProgress(Math.max(0, Math.min(29, Math.round((curPaintRadius - 0.1f) * 10f))));
+            if (paintStrengthBar != null) paintStrengthBar.setProgress(Math.max(2, Math.min(100, Math.round(curPaintStrength * 100f))));
+            if (paintPressureBox != null) paintPressureBox.setChecked(curPaintPressure);
+            updatingSliders = false;
 
             JSONObject sc = s.optJSONObject("sculpt");
             if (sc != null) {
@@ -1756,6 +2026,88 @@ public class MainActivity extends Activity {
                 })
                 .setNegativeButton(Strings.cancel(), null)
                 .show();
+    }
+
+    private LinearLayout buildUvEditorPanel() {
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setBackground(roundBox(0xEE1E2026, dp(10), COL_CYAN));
+        panel.setPadding(dp(6), dp(6), dp(6), dp(6));
+
+        LinearLayout hdr = new LinearLayout(this);
+        hdr.setOrientation(LinearLayout.HORIZONTAL);
+        hdr.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title = new TextView(this);
+        title.setText("UV EDITOR (2D)");
+        title.setTextColor(COL_CYAN);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        hdr.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        hdr.addView(miniBtn("⟳", COL_ORANGE, v -> {
+            runResultAndSync(() -> NativeBridge.uvTransform(0f, 0f, 45f, 1.0f));
+            refreshUvEditor();
+        }));
+        hdr.addView(miniBtn("+", COL_TEXT, v -> {
+            runResultAndSync(() -> NativeBridge.uvTransform(0f, 0f, 0f, 1.15f));
+            refreshUvEditor();
+        }));
+        hdr.addView(miniBtn("−", COL_TEXT, v -> {
+            runResultAndSync(() -> NativeBridge.uvTransform(0f, 0f, 0f, 0.85f));
+            refreshUvEditor();
+        }));
+        hdr.addView(miniBtn("✕", COL_RED, v -> {
+            uvOverlayPanel.setVisibility(View.GONE);
+            highlightChip(uvToggleBtn, false);
+        }));
+        panel.addView(hdr);
+
+        uvEditorView = new UvEditorView(this);
+        panel.addView(uvEditorView, new LinearLayout.LayoutParams(dp(208), dp(208)));
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        TextView smart = chipButton("Smart", 0xFF283A47, COL_TEXT);
+        smart.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
+        smart.setOnClickListener(v -> {
+            runResultAndSync(() -> NativeBridge.uvUnwrap(4));
+            refreshUvEditor();
+        });
+        TextView pack = chipButton(Strings.uvPack(), 0xFF2C3440, COL_TEXT);
+        pack.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
+        pack.setOnClickListener(v -> {
+            runResultAndSync(() -> NativeBridge.uvPack(0.025f));
+            refreshUvEditor();
+        });
+        row.addView(smart, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(pack, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        panel.addView(row);
+
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        lp.gravity = Gravity.BOTTOM | Gravity.START;
+        lp.leftMargin = dp(60);
+        lp.bottomMargin = dp(42);
+        panel.setLayoutParams(lp);
+        return panel;
+    }
+
+    private void refreshUvEditor() {
+        if (glView == null || uvEditorView == null) return;
+        glView.queueEvent(() -> {
+            final String json = NativeBridge.getUvLayoutJson();
+            runOnUiThread(() -> uvEditorView.setUvJson(json));
+        });
+    }
+
+    private void pushPaintSettings() {
+        final float r = curPaintColor[0], g = curPaintColor[1], b = curPaintColor[2];
+        final float rad = curPaintRadius, str = curPaintStrength;
+        final int bl = curPaintBlend, al = curPaintAlpha, tl = curPaintTool;
+        final boolean sx = curPaintSymX, sy = curPaintSymY, sz = curPaintSymZ, pr = curPaintPressure;
+        glView.queueRenderAction(() ->
+                NativeBridge.setPaintSettings(r, g, b, rad, str, bl, al, tl, sx, sy, sz, pr));
     }
 
     private void pushSculptSettings() {

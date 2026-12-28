@@ -96,6 +96,23 @@ public final class NativeBridge {
     public static native String sculptMaskAction(int action);
     public static native String sculptVoxelRemesh(int resolution);
 
+    public static native String uvUnwrap(int method);
+    public static native String uvPack(float margin);
+    public static native String uvTransform(float du, float dv, float rotDeg, float scale);
+    public static native void setUvChecker(boolean enabled);
+    public static native String seamAction(int action);
+    public static native String uvChannelAction(int action);
+    public static native String getUvLayoutJson();
+
+    public static native void setPaintSettings(
+            float r, float g, float b, float radius, float strength,
+            int blend, int alpha, int tool,
+            boolean symX, boolean symY, boolean symZ, boolean usePressure
+    );
+    public static native boolean onPaintTouch(int phase, float x, float y, float pressure);
+    public static native String paintFillAll();
+    public static native String bakeTexture(int kind, int size);
+
     public static native void undo();
     public static native void redo();
     public static native void onTrimMemory(int level);

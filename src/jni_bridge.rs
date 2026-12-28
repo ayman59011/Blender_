@@ -161,7 +161,7 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_onSurfaceCreated(
         match Renderer::new() {
             Ok(r) => {
                 app.renderer = Some(r);
-                log_info("Rust Renderer v0.7.0 ready");
+                log_info("Rust Renderer v0.9.0 ready");
             }
             Err(e) => {
                 log_error(&format!("Renderer init error: {e}"));
@@ -1201,6 +1201,156 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_sculptVoxelRemesh(
 ) -> JString {
     let msg = with_app("ERR:Panic".to_string(), |app| {
         let res = app.engine.sculpt_voxel_remesh(resolution);
+        result_to_msg(&mut app.engine, res)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_uvUnwrap(
+    env: JNIEnv,
+    _cls: JClass,
+    method: JInt,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let res = app.engine.uv_unwrap(method);
+        result_to_msg(&mut app.engine, res)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_uvPack(
+    env: JNIEnv,
+    _cls: JClass,
+    margin: JFloat,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let res = app.engine.uv_pack(margin);
+        result_to_msg(&mut app.engine, res)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_uvTransform(
+    env: JNIEnv,
+    _cls: JClass,
+    du: JFloat,
+    dv: JFloat,
+    rotDeg: JFloat,
+    scale: JFloat,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let res = app.engine.uv_transform(du, dv, rotDeg, scale);
+        result_to_msg(&mut app.engine, res)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_setUvChecker(
+    _env: JNIEnv,
+    _cls: JClass,
+    enabled: JBoolean,
+) {
+    with_app((), |app| app.engine.set_uv_checker(enabled != 0));
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_seamAction(
+    env: JNIEnv,
+    _cls: JClass,
+    action: JInt,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let res = app.engine.seam_action(action);
+        result_to_msg(&mut app.engine, res)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_uvChannelAction(
+    env: JNIEnv,
+    _cls: JClass,
+    action: JInt,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let res = app.engine.uv_channel_action(action);
+        result_to_msg(&mut app.engine, res)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_getUvLayoutJson(
+    env: JNIEnv,
+    _cls: JClass,
+) -> JString {
+    let json = with_app("[]".to_string(), |app| app.engine.uv_layout_json());
+    unsafe { new_jstring(env, &json) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_setPaintSettings(
+    _env: JNIEnv,
+    _cls: JClass,
+    r: JFloat,
+    g: JFloat,
+    b: JFloat,
+    radius: JFloat,
+    strength: JFloat,
+    blend: JInt,
+    alpha: JInt,
+    tool: JInt,
+    symX: JBoolean,
+    symY: JBoolean,
+    symZ: JBoolean,
+    usePressure: JBoolean,
+) {
+    with_app((), |app| {
+        app.engine.set_paint_settings(
+            r, g, b, radius, strength, blend, alpha, tool,
+            symX != 0, symY != 0, symZ != 0, usePressure != 0,
+        );
+    });
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_onPaintTouch(
+    _env: JNIEnv,
+    _cls: JClass,
+    phase: JInt,
+    x: JFloat,
+    y: JFloat,
+    pressure: JFloat,
+) -> JBoolean {
+    let hit = with_app(false, |app| app.engine.paint_touch(phase, x, y, pressure));
+    u8::from(hit)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_paintFillAll(
+    env: JNIEnv,
+    _cls: JClass,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let res = app.engine.paint_fill_all();
+        result_to_msg(&mut app.engine, res)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_bakeTexture(
+    env: JNIEnv,
+    _cls: JClass,
+    kind: JInt,
+    size: JInt,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let res = app.engine.bake_active_texture(kind, size);
         result_to_msg(&mut app.engine, res)
     });
     unsafe { new_jstring(env, &msg) }

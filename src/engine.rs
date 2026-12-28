@@ -73,8 +73,10 @@ impl Default for SnapSettings {
 use crate::bmesh::{BMesh, FalloffType, SelectElement};
 use crate::bvh::Bvh;
 use crate::modifiers::Modifier;
+use crate::paint::{PaintSettings, PaintTexture};
 use crate::scene::InteractionMode;
 use crate::sculpt::{SculptSession, SculptSettings};
+use crate::uv::UvChannel;
 use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Debug)]
@@ -87,6 +89,11 @@ struct ClipboardItem {
     material: Material,
     collection_id: u32,
     curve: Option<crate::curves_gen::CurveData>,
+    uv_seams: HashSet<(u32, u32)>,
+    uv_maps: Vec<UvChannel>,
+    active_uv: usize,
+    vertex_colors: Vec<[f32; 3]>,
+    paint_tex: Option<PaintTexture>,
 }
 
 #[derive(Clone, Debug)]
@@ -122,6 +129,7 @@ pub struct Engine {
     pub axis: AxisConstraint,
     pub light_preset: LightPreset,
     pub show_grid: bool,
+    pub show_uv_checker: bool,
     pub transform_space: TransformSpace,
     pub multi_select_mode: bool,
     pub snap: SnapSettings,
@@ -154,6 +162,12 @@ pub struct Engine {
     pub sculpt_session: SculptSession,
     pub(crate) sculpt_bvh: Option<Bvh>,
 
+    // UV & Paint state (Phase 7 v0.8 & Phase 8 v0.9)
+    pub paint_cfg: PaintSettings,
+    pub(crate) paint_bvh: Option<Bvh>,
+    pub(crate) paint_smear_color: Option<[f32; 3]>,
+    pub(crate) paint_seed: u32,
+
     clipboard: Vec<ClipboardItem>,
     pub(crate) drag_mode: DragMode,
     pub(crate) down_pos: Vec2,
@@ -181,6 +195,7 @@ impl Default for Engine {
             axis: AxisConstraint::All,
             light_preset: LightPreset::Studio,
             show_grid: true,
+            show_uv_checker: false,
             transform_space: TransformSpace::World,
             multi_select_mode: false,
             snap: SnapSettings::default(),
@@ -208,6 +223,10 @@ impl Default for Engine {
             sculpt_cfg: SculptSettings::default(),
             sculpt_session: SculptSession::default(),
             sculpt_bvh: None,
+            paint_cfg: PaintSettings::default(),
+            paint_bvh: None,
+            paint_smear_color: None,
+            paint_seed: 1,
             clipboard: Vec::new(),
             drag_mode: DragMode::None,
             down_pos: Vec2::ZERO,
@@ -1175,6 +1194,11 @@ impl Engine {
                             material: o.material,
                             collection_id: o.collection_id,
                             curve: o.curve.clone(),
+                            uv_seams: o.uv_seams.clone(),
+                            uv_maps: o.uv_maps.clone(),
+                            active_uv: o.active_uv,
+                            vertex_colors: o.vertex_colors.clone(),
+                            paint_tex: o.paint_tex.clone(),
                         })
                     })
                     .collect();
@@ -1219,6 +1243,11 @@ impl Engine {
                         parent_id: None,
                         collection_id: col_id,
                         curve: item.curve,
+                        uv_seams: item.uv_seams,
+                        uv_maps: item.uv_maps,
+                        active_uv: item.active_uv,
+                        vertex_colors: item.vertex_colors,
+                        paint_tex: item.paint_tex,
                     });
                     pasted.push(id);
                 }
@@ -1646,6 +1675,35 @@ impl Engine {
             sc.active_face_set
         );
 
+        let (uv_count, active_uv, active_uv_name, seam_count, has_tex, tex_size) = if let Some(o) = sel {
+            let un = o
+                .uv_maps
+                .get(o.active_uv)
+                .map(|c| Self::json_escape(&c.name))
+                .unwrap_or_else(|| "UVMap".to_string());
+            let ts = o.paint_tex.as_ref().map(|t| t.width).unwrap_or(0);
+            (o.uv_maps.len().max(1), o.active_uv, un, o.uv_seams.len(), o.paint_tex.is_some(), ts)
+        } else {
+            (1, 0, "UVMap".to_string(), 0, false, 0)
+        };
+        let pc = &self.paint_cfg;
+        let paint_json = format!(
+            concat!(
+                "{{\"color\":[{:.3},{:.3},{:.3}],\"radius\":{:.2},\"strength\":{:.2},",
+                "\"blend\":{},\"alpha\":{},\"tool\":{},\"symX\":{},\"symY\":{},\"symZ\":{},",
+                "\"pressure\":{},\"hasTex\":{},\"texSize\":{}}}"
+            ),
+            pc.color[0], pc.color[1], pc.color[2],
+            pc.radius, pc.strength,
+            pc.blend as i32, pc.alpha as i32, pc.tool as i32,
+            pc.sym_x, pc.sym_y, pc.sym_z,
+            pc.use_pressure, has_tex, tex_size
+        );
+        let uv_json = format!(
+            "{{\"count\":{},\"active\":{},\"name\":\"{}\",\"seams\":{},\"checker\":{}}}",
+            uv_count, active_uv, active_uv_name, seam_count, self.show_uv_checker
+        );
+
         format!(
             concat!(
                 "{{\"stateVersion\":{},\"collections\":{},\"objects\":{},\"selIds\":{},\"selCount\":{},",
@@ -1656,7 +1714,7 @@ impl Engine {
                 "\"mode\":{},\"editElem\":{},\"editStats\":\"{}\",",
                 "\"propEnabled\":{},\"propRadius\":{:.2},\"propFalloff\":{},",
                 "\"hasCurve\":{},\"curveType\":{},\"curveBevel\":{:.3},\"curveRes\":{},\"curveClosed\":{},",
-                "\"modifiers\":{},\"sculpt\":{},",
+                "\"modifiers\":{},\"sculpt\":{},\"uv\":{},\"paint\":{},",
                 "\"shading\":{},\"tool\":{},\"axis\":{},\"ortho\":{},\"grid\":{},",
                 "\"upAxis\":{},\"space\":{},\"multiSelect\":{},",
                 "\"snapEnabled\":{},\"snapMove\":{:.2},\"snapRot\":{:.1},\"snapScale\":{:.2},",
@@ -1706,6 +1764,8 @@ impl Engine {
             c_closed,
             mods_json,
             sculpt_json,
+            uv_json,
+            paint_json,
             self.shading as i32,
             self.tool as i32,
             self.axis as i32,

@@ -7,15 +7,18 @@ pub mod edit;
 pub mod engine;
 pub mod engine_edit;
 pub mod engine_mod_sculpt;
+pub mod engine_uv_paint;
 pub mod format_gltf;
 pub mod format_obj;
 pub mod gl;
 pub mod math;
 pub mod mesh;
 pub mod modifiers;
+pub mod paint;
 pub mod project_brs;
 pub mod scene;
 pub mod sculpt;
+pub mod uv;
 
 #[cfg(target_os = "android")]
 pub mod jni_bridge;
@@ -821,5 +824,97 @@ mod tests {
         se.sculpt_voxel_remesh(14).expect("voxel remesh");
         assert!(se.sculpt_bvh.is_some());
         assert!(se.scene.selected().unwrap().mesh.tri_count() > 20);
+    }
+
+    #[test]
+    fn test_uv_unwrap_seams_channels_and_paint_bake_brs_v4() {
+        use crate::paint::{bake_texture, BakeKind, BlendMode, BrushAlpha, PaintTool};
+        use crate::scene::InteractionMode;
+        use crate::uv::{make_checker_rgba, unwrap_mesh, UvMethod};
+        use std::collections::HashSet;
+
+        let cube = Mesh::cube(1.8);
+        let seams = HashSet::new();
+        for method in [
+            UvMethod::Planar,
+            UvMethod::Box,
+            UvMethod::Cylindrical,
+            UvMethod::Spherical,
+            UvMethod::SmartProject,
+            UvMethod::SeamUnwrap,
+        ] {
+            let mut m = cube.clone();
+            let islands = unwrap_mesh(&mut m, method, &seams);
+            assert!(islands >= 1, "method {method:?} islands");
+            for v in &m.vertices {
+                assert!(v.uv[0].is_finite() && v.uv[1].is_finite());
+            }
+        }
+        let checker = make_checker_rgba(64);
+        assert_eq!(checker.len(), 64 * 64 * 4);
+
+        // Engine UV channel management + seam marking
+        let mut eng = Engine::default();
+        eng.set_mode(InteractionMode::Edit).expect("edit");
+        eng.edit_sel_edges.insert((0, 1));
+        eng.seam_action(0).expect("mark seam");
+        assert_eq!(eng.scene.selected().unwrap().uv_seams.len(), 1);
+        eng.set_mode(InteractionMode::Object).expect("object");
+        eng.uv_unwrap(UvMethod::Box as i32).expect("box unwrap");
+        let uv_json = eng.uv_layout_json();
+        assert!(uv_json.starts_with('[') && uv_json.len() > 10);
+        eng.uv_channel_action(0).expect("add uv map");
+        assert_eq!(eng.scene.selected().unwrap().uv_maps.len(), 2);
+        eng.uv_channel_action(1).expect("switch next uv");
+        assert_eq!(eng.scene.selected().unwrap().active_uv, 0);
+
+        // Vertex Paint stroke + Fill
+        eng.set_mode(InteractionMode::VertexPaint).expect("vpaint");
+        eng.set_paint_settings(
+            1.0, 0.0, 0.0, 1.2, 1.0,
+            BlendMode::Mix as i32, BrushAlpha::Soft as i32, PaintTool::Brush as i32,
+            true, false, false, true,
+        );
+        let cx = eng.camera.width * 0.5;
+        let cy = eng.camera.height * 0.5;
+        assert!(eng.paint_touch(0, cx, cy, 1.0));
+        eng.paint_touch(2, cx, cy, 1.0);
+        let painted_any = eng
+            .scene
+            .selected()
+            .unwrap()
+            .vertex_colors
+            .iter()
+            .any(|c| c[0] > 0.9 && c[1] < 0.8);
+        assert!(painted_any, "vertex paint must tint vertices red");
+
+        // Texture Paint stroke + Bake AO / Normal / Cavity
+        eng.set_mode(InteractionMode::TexturePaint).expect("tpaint");
+        eng.set_paint_settings(
+            0.1, 0.9, 0.2, 0.8, 1.0,
+            BlendMode::Mix as i32, BrushAlpha::Hard as i32, PaintTool::Brush as i32,
+            false, false, false, false,
+        );
+        assert!(eng.paint_touch(0, cx, cy, 1.0));
+        eng.paint_touch(2, cx, cy, 1.0);
+        assert!(eng.scene.selected().unwrap().paint_tex.is_some());
+
+        let m_uv = eng.scene.selected().unwrap().mesh.clone();
+        for kind in [BakeKind::AmbientOcclusion, BakeKind::Normal, BakeKind::Cavity] {
+            let baked = bake_texture(&m_uv, None, 32, kind);
+            assert_eq!(baked.width, 32);
+            assert_eq!(baked.pixels.len(), 32 * 32 * 4);
+        }
+        eng.bake_active_texture(0, 64).expect("bake AO");
+
+        // .brs v4 round-trip preserves seams, UV maps, vertex_colors, and paint_tex!
+        let saved_v4 = project_brs::save_project(&eng);
+        let mut loaded = Engine::default();
+        project_brs::load_project(&mut loaded, &saved_v4).expect("load v4");
+        let lo = loaded.scene.selected().unwrap();
+        assert_eq!(lo.uv_seams.len(), 1);
+        assert_eq!(lo.uv_maps.len(), 2);
+        assert!(!lo.vertex_colors.is_empty());
+        assert_eq!(lo.paint_tex.as_ref().unwrap().width, 64);
     }
 }

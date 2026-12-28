@@ -260,4 +260,42 @@ public final class Strings {
                 ? new String[]{"مسح قناع", "عكس قناع", "تنعيم قناع", "مجموعة +"}
                 : new String[]{"Clr Mask", "Inv Mask", "Sm Mask", "Set +"};
     }
+
+    // --- Phase 7 (v0.8) & Phase 8 (v0.9) ---
+    public static String modeVertexPaint() { return t("VPT", "تلوين ن"); }
+    public static String modeTexPaint() { return t("TPT", "تلوين ص"); }
+    public static String uvBtn() { return t("UV", "UV"); }
+    public static String secUv() { return t("UV UNWRAP & CHANNELS", "فك الإكساء والقنوات"); }
+    public static String secPaint() { return t("PAINT & BAKE", "التلوين والخبز"); }
+    public static String[] uvMethods() {
+        return arabic
+                ? new String[]{"مستوٍ", "صندوق", "أسطواني", "كروي", "ذكي", "بالدرزات"}
+                : new String[]{"Planar", "Box", "Cyl", "Sphere", "Smart", "Seam"};
+    }
+    public static String uvPack() { return t("Pack", "ترتيب"); }
+    public static String uvChecker() { return t("Checker", "شطرنجي"); }
+    public static String markSeam() { return t("Mark Seam", "تحديد درزة"); }
+    public static String clearSeam() { return t("Clear Seam", "مسح درزة"); }
+    public static String addUvMap() { return t("+ UVMap", "+ قناة UV"); }
+    public static String nextUvMap() { return t("Next UV", "القناة التالية"); }
+    public static String[] paintTools() {
+        return arabic
+                ? new String[]{"فرشاة", "تمويه", "لطخ", "قطارة", "تعبئة"}
+                : new String[]{"Brush", "Blur", "Smear", "Pick", "Fill"};
+    }
+    public static String[] blendModes() {
+        return arabic
+                ? new String[]{"مزج", "جمع", "ضرب", "مسح"}
+                : new String[]{"Mix", "Add", "Mul", "Erase"};
+    }
+    public static String[] alphaModes() {
+        return arabic
+                ? new String[]{"ناعم", "حاد", "مربع", "ضوضاء"}
+                : new String[]{"Soft", "Hard", "Box", "Noise"};
+    }
+    public static String[] bakeModes() {
+        return arabic
+                ? new String[]{"خبز AO", "خبز Normal", "خبز Cavity"}
+                : new String[]{"Bake AO", "Bake Norm", "Bake Cav"};
+    }
 }

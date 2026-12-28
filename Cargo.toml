@@ -1,6 +1,6 @@
 [package]
 name = "blender_mobile_rs"
-version = "0.7.0"
+version = "0.9.0"
 edition = "2021"
 description = "Blender-inspired 3D modeling, editing, and viewing engine for Android written in pure Rust"
 

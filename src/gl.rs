@@ -46,6 +46,20 @@ pub mod raw {
     pub const GL_ONE_MINUS_SRC_ALPHA: GLenum = 0x0303;
     pub const GL_POLYGON_OFFSET_FILL: GLenum = 0x8037;
 
+    pub const GL_TEXTURE_2D: GLenum = 0x0DE1;
+    pub const GL_TEXTURE0: GLenum = 0x84C0;
+    pub const GL_RGBA: GLenum = 0x1908;
+    pub const GL_UNSIGNED_BYTE: GLenum = 0x1401;
+    pub const GL_TEXTURE_MIN_FILTER: GLenum = 0x2801;
+    pub const GL_TEXTURE_MAG_FILTER: GLenum = 0x2800;
+    pub const GL_TEXTURE_WRAP_S: GLenum = 0x2802;
+    pub const GL_TEXTURE_WRAP_T: GLenum = 0x2803;
+    pub const GL_NEAREST: GLenum = 0x2600;
+    pub const GL_LINEAR: GLenum = 0x2601;
+    pub const GL_REPEAT: GLenum = 0x2901;
+    pub const GL_CLAMP_TO_EDGE: GLenum = 0x812F;
+    pub const GL_UNPACK_ALIGNMENT: GLenum = 0x0CF5;
+
     #[link(name = "GLESv3")]
     extern "C" {
         pub fn glViewport(x: GLint, y: GLint, width: GLsizei, height: GLsizei);
@@ -59,6 +73,7 @@ pub mod raw {
         pub fn glBlendFunc(sfactor: GLenum, dfactor: GLenum);
         pub fn glLineWidth(width: GLfloat);
         pub fn glPolygonOffset(factor: GLfloat, units: GLfloat);
+        pub fn glPixelStorei(pname: GLenum, param: GLint);
 
         pub fn glCreateShader(shader_type: GLenum) -> GLuint;
         pub fn glShaderSource(shader: GLuint, count: GLsizei, string: *const *const GLchar, length: *const GLint);
@@ -89,11 +104,41 @@ pub mod raw {
         pub fn glBufferData(target: GLenum, size: GLsizeiptr, data: *const c_void, usage: GLenum);
         pub fn glDeleteBuffers(n: GLsizei, buffers: *const GLuint);
 
+        pub fn glGenTextures(n: GLsizei, textures: *mut GLuint);
+        pub fn glDeleteTextures(n: GLsizei, textures: *const GLuint);
+        pub fn glBindTexture(target: GLenum, texture: GLuint);
+        pub fn glActiveTexture(texture: GLenum);
+        pub fn glTexParameteri(target: GLenum, pname: GLenum, param: GLint);
+        pub fn glTexImage2D(
+            target: GLenum,
+            level: GLint,
+            internalformat: GLint,
+            width: GLsizei,
+            height: GLsizei,
+            border: GLint,
+            format: GLenum,
+            type_: GLenum,
+            pixels: *const c_void,
+        );
+        pub fn glTexSubImage2D(
+            target: GLenum,
+            level: GLint,
+            xoffset: GLint,
+            yoffset: GLint,
+            width: GLsizei,
+            height: GLsizei,
+            format: GLenum,
+            type_: GLenum,
+            pixels: *const c_void,
+        );
+
         pub fn glGenVertexArrays(n: GLsizei, arrays: *mut GLuint);
         pub fn glBindVertexArray(array: GLuint);
         pub fn glDeleteVertexArrays(n: GLsizei, arrays: *const GLuint);
 
         pub fn glEnableVertexAttribArray(index: GLuint);
+        pub fn glDisableVertexAttribArray(index: GLuint);
+        pub fn glVertexAttrib3f(index: GLuint, x: GLfloat, y: GLfloat, z: GLfloat);
         pub fn glVertexAttribPointer(
             index: GLuint,
             size: GLint,

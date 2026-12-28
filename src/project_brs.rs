@@ -18,7 +18,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 const MAGIC: &[u8; 4] = b"BRS1";
-const FORMAT_VERSION: u16 = 3;
+const FORMAT_VERSION: u16 = 4;
 const FLAG_COMPRESSED: u16 = 1;
 const MAX_UNCOMPRESSED_BYTES: usize = 128 * 1024 * 1024;
 const MAX_LZ_DIST: usize = 32767;
@@ -364,6 +364,37 @@ pub fn save_project(engine: &Engine) -> Vec<u8> {
             w.i32(m.sub_mode);
             w.u8(m.flags);
         }
+        // v4: UV seams, UV channels, vertex colors, and paint texture
+        w.u32(obj.uv_seams.len() as u32);
+        for &(a, b) in &obj.uv_seams {
+            w.u32(a);
+            w.u32(b);
+        }
+        w.u32(obj.active_uv as u32);
+        w.u32(obj.uv_maps.len() as u32);
+        for ch in &obj.uv_maps {
+            w.str(&ch.name);
+            w.u32(ch.uvs.len() as u32);
+            for uv in &ch.uvs {
+                w.f32(uv[0]);
+                w.f32(uv[1]);
+            }
+        }
+        w.u32(obj.vertex_colors.len() as u32);
+        for vc in &obj.vertex_colors {
+            w.f32(vc[0]);
+            w.f32(vc[1]);
+            w.f32(vc[2]);
+        }
+        if let Some(ref tex) = obj.paint_tex {
+            w.bool(true);
+            w.u32(tex.width);
+            w.u32(tex.height);
+            w.u32(tex.pixels.len() as u32);
+            w.buf.extend_from_slice(&tex.pixels);
+        } else {
+            w.bool(false);
+        }
     }
 
     // 6. Selection
@@ -605,6 +636,62 @@ pub fn load_project(engine: &mut Engine, bytes: &[u8]) -> Result<String, String>
         } else {
             (None, Vec::new())
         };
+        let (uv_seams, active_uv, uv_maps, vertex_colors, paint_tex) = if version >= 4 {
+            let s_cnt = r.u32()? as usize;
+            if s_cnt > 500_000 {
+                return Err("BRS UV seam count exceeds limit".to_string());
+            }
+            let mut seams = std::collections::HashSet::with_capacity(s_cnt);
+            for _ in 0..s_cnt {
+                seams.insert((r.u32()?, r.u32()?));
+            }
+            let active_uv = r.u32()? as usize;
+            let ch_cnt = r.u32()? as usize;
+            if ch_cnt > 32 {
+                return Err("BRS UV channel count exceeds limit".to_string());
+            }
+            let mut maps = Vec::with_capacity(ch_cnt);
+            for _ in 0..ch_cnt {
+                let cname = r.str()?;
+                let u_cnt = r.u32()? as usize;
+                if u_cnt > 2_000_000 {
+                    return Err("BRS UV count exceeds limit".to_string());
+                }
+                let mut uvs = Vec::with_capacity(u_cnt);
+                for _ in 0..u_cnt {
+                    uvs.push([r.f32()?, r.f32()?]);
+                }
+                maps.push(crate::uv::UvChannel { name: cname, uvs });
+            }
+            let vc_cnt = r.u32()? as usize;
+            if vc_cnt > 2_000_000 {
+                return Err("BRS vertex color count exceeds limit".to_string());
+            }
+            let mut vcs = Vec::with_capacity(vc_cnt);
+            for _ in 0..vc_cnt {
+                vcs.push([r.f32()?, r.f32()?, r.f32()?]);
+            }
+            let tex = if r.bool()? {
+                let tw = r.u32()?;
+                let th = r.u32()?;
+                let plen = r.u32()? as usize;
+                if tw > 1024 || th > 1024 || plen != (tw as usize) * (th as usize) * 4 {
+                    return Err("Invalid BRS paint texture dimensions".to_string());
+                }
+                let pixels = r.take(plen)?.to_vec();
+                Some(crate::paint::PaintTexture {
+                    width: tw,
+                    height: th,
+                    pixels,
+                    revision: 1,
+                })
+            } else {
+                None
+            };
+            (seams, active_uv.min(maps.len().saturating_sub(1)), maps, vcs, tex)
+        } else {
+            (std::collections::HashSet::new(), 0, Vec::new(), Vec::new(), None)
+        };
         objects.push(SceneObject {
             id,
             name,
@@ -630,6 +717,11 @@ pub fn load_project(engine: &mut Engine, bytes: &[u8]) -> Result<String, String>
             },
             collection_id: col_id,
             curve,
+            uv_seams,
+            uv_maps,
+            active_uv,
+            vertex_colors,
+            paint_tex,
         });
         next_id = next_id.max(id.saturating_add(1));
     }
