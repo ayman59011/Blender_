@@ -2,14 +2,42 @@ package com.blenderrs.app;
 
 import android.content.Context;
 import android.opengl.GLSurfaceView;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.MotionEvent;
 
 import javax.microedition.khronos.egl.EGLConfig;
 import javax.microedition.khronos.opengles.GL10;
 
 public class BlenderGLSurfaceView extends GLSurfaceView {
+    public interface LongPressListener {
+        void onLongPress(float x, float y);
+    }
+
+    private static final long LONG_PRESS_MS = 440L;
+    private static final long DOUBLE_TAP_MS = 280L;
+
     private boolean twoFingerActive = false;
+    private boolean longPressTriggered = false;
+    private float downX = 0f;
+    private float downY = 0f;
+    private long lastTapUpTime = 0L;
+    private float lastTapX = 0f;
+    private float lastTapY = 0f;
+
+    private final Handler handler = new Handler(Looper.getMainLooper());
     private Runnable onInteractionFinished;
+    private Runnable onDoubleTap;
+    private LongPressListener onLongPress;
+
+    private final Runnable longPressRunnable = () -> {
+        if (!twoFingerActive) {
+            longPressTriggered = true;
+            if (onLongPress != null) {
+                onLongPress.onLongPress(downX, downY);
+            }
+        }
+    };
 
     public BlenderGLSurfaceView(Context context) {
         super(context);
@@ -32,7 +60,6 @@ public class BlenderGLSurfaceView extends GLSurfaceView {
                 NativeBridge.onDrawFrame();
             }
         });
-        // Render only when dirty to save battery and prevent thermal throttling while idle.
         setRenderMode(GLSurfaceView.RENDERMODE_WHEN_DIRTY);
     }
 
@@ -40,7 +67,14 @@ public class BlenderGLSurfaceView extends GLSurfaceView {
         this.onInteractionFinished = cb;
     }
 
-    /** Queues work on the GL thread and triggers a single redraw. */
+    public void setOnDoubleTap(Runnable cb) {
+        this.onDoubleTap = cb;
+    }
+
+    public void setOnLongPressListener(LongPressListener listener) {
+        this.onLongPress = listener;
+    }
+
     public void queueRenderAction(Runnable action) {
         queueEvent(action);
         requestRender();
@@ -52,12 +86,14 @@ public class BlenderGLSurfaceView extends GLSurfaceView {
         int count = event.getPointerCount();
 
         if (count >= 2) {
+            handler.removeCallbacks(longPressRunnable);
             final float x1 = event.getX(0);
             final float y1 = event.getY(0);
             final float x2 = event.getX(1);
             final float y2 = event.getY(1);
             final boolean start = !twoFingerActive || action == MotionEvent.ACTION_POINTER_DOWN;
             twoFingerActive = true;
+            longPressTriggered = false;
             queueRenderAction(() -> NativeBridge.onTouchTwoFinger(x1, y1, x2, y2, start));
             return true;
         }
@@ -68,16 +104,28 @@ public class BlenderGLSurfaceView extends GLSurfaceView {
         switch (action) {
             case MotionEvent.ACTION_DOWN:
                 twoFingerActive = false;
+                longPressTriggered = false;
+                downX = x;
+                downY = y;
+                handler.removeCallbacks(longPressRunnable);
+                handler.postDelayed(longPressRunnable, LONG_PRESS_MS);
                 queueRenderAction(() -> NativeBridge.onTouchDown(x, y));
                 return true;
 
             case MotionEvent.ACTION_MOVE:
+                if (longPressTriggered) {
+                    return true;
+                }
+                if (Math.hypot(x - downX, y - downY) > 18.0) {
+                    handler.removeCallbacks(longPressRunnable);
+                }
                 if (!twoFingerActive) {
                     queueRenderAction(() -> NativeBridge.onTouchMove(x, y));
                 }
                 return true;
 
             case MotionEvent.ACTION_POINTER_UP:
+                handler.removeCallbacks(longPressRunnable);
                 if (twoFingerActive && count <= 2) {
                     twoFingerActive = false;
                     queueRenderAction(NativeBridge::onTouchTwoFingerEnd);
@@ -86,8 +134,31 @@ public class BlenderGLSurfaceView extends GLSurfaceView {
 
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_CANCEL:
+                handler.removeCallbacks(longPressRunnable);
                 final boolean wasTwo = twoFingerActive;
+                final boolean wasLong = longPressTriggered;
                 twoFingerActive = false;
+                longPressTriggered = false;
+
+                if (wasLong) {
+                    return true;
+                }
+
+                // Double-tap frames selected/all
+                if (action == MotionEvent.ACTION_UP && !wasTwo && Math.hypot(x - downX, y - downY) < 20.0) {
+                    long now = System.currentTimeMillis();
+                    if (now - lastTapUpTime < DOUBLE_TAP_MS && Math.hypot(x - lastTapX, y - lastTapY) < 52.0) {
+                        lastTapUpTime = 0L;
+                        if (onDoubleTap != null) {
+                            onDoubleTap.run();
+                        }
+                        return true;
+                    }
+                    lastTapUpTime = now;
+                    lastTapX = x;
+                    lastTapY = y;
+                }
+
                 queueRenderAction(() -> {
                     if (wasTwo) {
                         NativeBridge.onTouchTwoFingerEnd();

@@ -158,11 +158,41 @@ pub fn center_origin(mesh: &mut Mesh) -> Vec3 {
         return Vec3::ZERO;
     }
     let c = b.center();
+    shift_mesh_origin(mesh, c);
+    c
+}
+
+/// Subtracts a local-space offset from every vertex position without changing normals.
+pub fn shift_mesh_origin(mesh: &mut Mesh, local_offset: Vec3) {
     for v in &mut mesh.vertices {
-        v.pos[0] -= c.x;
-        v.pos[1] -= c.y;
-        v.pos[2] -= c.z;
+        v.pos[0] -= local_offset.x;
+        v.pos[1] -= local_offset.y;
+        v.pos[2] -= local_offset.z;
     }
     mesh.bump_revision();
-    c
+}
+
+/// Bakes a transform matrix directly into mesh geometry, flipping winding if determinant < 0.
+pub fn apply_transform_to_mesh(mesh: &mut Mesh, mat: crate::math::Mat4) {
+    let nmat = mat.normal_mat3();
+    for v in &mut mesh.vertices {
+        let p = mat.transform_point(v.position());
+        v.pos = p.to_array();
+        let n = v.norm();
+        let nn = Vec3::new(
+            nmat[0] * n.x + nmat[3] * n.y + nmat[6] * n.z,
+            nmat[1] * n.x + nmat[4] * n.y + nmat[7] * n.z,
+            nmat[2] * n.x + nmat[5] * n.y + nmat[8] * n.z,
+        )
+        .normalized_or(Vec3::Y);
+        v.normal = nn.to_array();
+    }
+    if mat.determinant3() < 0.0 {
+        for tri in mesh.indices.chunks_exact_mut(3) {
+            tri.swap(1, 2);
+        }
+    }
+    mesh.rebuild_wire_indices();
+    mesh.compute_outline_normals();
+    mesh.bump_revision();
 }

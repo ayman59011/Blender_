@@ -1,10 +1,13 @@
 #![cfg(target_os = "android")]
 #![allow(non_snake_case, clippy::missing_safety_doc)]
 
+use crate::camera::UpAxis;
 use crate::engine::{Engine, LightPreset};
 use crate::gl::raw::{log_error, log_info};
+use crate::math::Vec3;
+use crate::project_brs;
 use crate::renderer::Renderer;
-use crate::scene::{AxisConstraint, ShadingMode, ToolMode};
+use crate::scene::{AxisConstraint, ShadingMode, ToolMode, TransformSpace};
 use std::ffi::{c_char, c_void, CStr, CString};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::ptr;
@@ -25,8 +28,10 @@ const IDX_NEW_STRING_UTF: usize = 167;
 const IDX_GET_STRING_UTF_CHARS: usize = 169;
 const IDX_RELEASE_STRING_UTF_CHARS: usize = 170;
 const IDX_GET_ARRAY_LENGTH: usize = 171;
+const IDX_NEW_BYTE_ARRAY: usize = 176;
 const IDX_GET_BYTE_ARRAY_ELEMENTS: usize = 184;
 const IDX_RELEASE_BYTE_ARRAY_ELEMENTS: usize = 192;
+const IDX_SET_BYTE_ARRAY_REGION: usize = 208;
 const JNI_ABORT: JInt = 2;
 
 unsafe fn jni_fn<T: Copy>(env: JNIEnv, idx: usize) -> T {
@@ -39,6 +44,17 @@ unsafe fn new_jstring(env: JNIEnv, s: &str) -> JString {
     let f: extern "system" fn(JNIEnv, *const c_char) -> JString = jni_fn(env, IDX_NEW_STRING_UTF);
     let safe = CString::new(s).unwrap_or_else(|_| CString::new(s.replace('\0', "")).unwrap());
     f(env, safe.as_ptr())
+}
+
+unsafe fn new_jbyte_array(env: JNIEnv, bytes: &[u8]) -> JByteArray {
+    let new_f: extern "system" fn(JNIEnv, JInt) -> JByteArray = jni_fn(env, IDX_NEW_BYTE_ARRAY);
+    let set_f: extern "system" fn(JNIEnv, JByteArray, JInt, JInt, *const i8) =
+        jni_fn(env, IDX_SET_BYTE_ARRAY_REGION);
+    let arr = new_f(env, bytes.len() as JInt);
+    if !arr.is_null() && !bytes.is_empty() {
+        set_f(env, arr, 0, bytes.len() as JInt, bytes.as_ptr() as *const i8);
+    }
+    arr
 }
 
 unsafe fn get_string(env: JNIEnv, js: JString) -> String {
@@ -121,18 +137,30 @@ fn with_app<R>(default: R, f: impl FnOnce(&mut AppState) -> R) -> R {
     }
 }
 
+fn result_to_msg(engine: &mut Engine, res: Result<String, String>) -> String {
+    match res {
+        Ok(m) => {
+            engine.status_message = m.clone();
+            m
+        }
+        Err(e) => {
+            engine.status_message = e.clone();
+            format!("ERR:{e}")
+        }
+    }
+}
+
 #[no_mangle]
 pub extern "system" fn Java_com_blenderrs_app_NativeBridge_onSurfaceCreated(
     _env: JNIEnv,
     _cls: JClass,
 ) {
     with_app((), |app| {
-        // Recreate renderer safely when GL context is created or restored.
         app.renderer = None;
         match Renderer::new() {
             Ok(r) => {
                 app.renderer = Some(r);
-                log_info("Rust Renderer ready");
+                log_info("Rust Renderer v0.3.0 ready");
             }
             Err(e) => {
                 log_error(&format!("Renderer init error: {e}"));
@@ -166,7 +194,6 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_onDrawFrame(
         app.frame_count += 1;
         let elapsed = app.fps_timer.elapsed().as_secs_f32();
         if elapsed > 0.75 {
-            // Reset after idle pauses in RENDERMODE_WHEN_DIRTY so FPS reflects active rendering
             app.frame_count = 0;
             app.fps_timer = Instant::now();
         } else if elapsed >= 0.35 {
@@ -262,6 +289,8 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_setToolMode(
             ToolMode::Move => "Tool: Move (G)",
             ToolMode::Rotate => "Tool: Rotate (R)",
             ToolMode::Scale => "Tool: Scale (S)",
+            ToolMode::Cursor => "Tool: 3D Cursor",
+            ToolMode::Measure => "Tool: Measure",
         }
         .to_string();
         app.engine.mark_dirty();
@@ -276,6 +305,73 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_setAxisConstraint(
 ) {
     with_app((), |app| {
         app.engine.axis = AxisConstraint::from_i32(axis);
+        app.engine.mark_dirty();
+    });
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_setTransformSpace(
+    _env: JNIEnv,
+    _cls: JClass,
+    space: JInt,
+) {
+    with_app((), |app| {
+        app.engine.transform_space = TransformSpace::from_i32(space);
+        app.engine.status_message = match app.engine.transform_space {
+            TransformSpace::World => "Space: World".to_string(),
+            TransformSpace::Local => "Space: Local".to_string(),
+        };
+        app.engine.mark_dirty();
+    });
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_setUpAxis(
+    _env: JNIEnv,
+    _cls: JClass,
+    axis: JInt,
+) {
+    with_app((), |app| {
+        app.engine.set_up_axis(UpAxis::from_i32(axis));
+    });
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_setSnapSettings(
+    _env: JNIEnv,
+    _cls: JClass,
+    enabled: JBoolean,
+    moveStep: JFloat,
+    rotDeg: JFloat,
+    scaleStep: JFloat,
+) {
+    with_app((), |app| {
+        app.engine.snap.enabled = enabled != 0;
+        app.engine.snap.move_step = moveStep.clamp(0.01, 100.0);
+        app.engine.snap.rot_deg = rotDeg.clamp(1.0, 180.0);
+        app.engine.snap.scale_step = scaleStep.clamp(0.01, 10.0);
+        app.engine.status_message = if app.engine.snap.enabled {
+            format!("Snap ON ({:.2} / {:.0}°)", app.engine.snap.move_step, app.engine.snap.rot_deg)
+        } else {
+            "Snap OFF".to_string()
+        };
+        app.engine.mark_dirty();
+    });
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_setMultiSelectMode(
+    _env: JNIEnv,
+    _cls: JClass,
+    enabled: JBoolean,
+) {
+    with_app((), |app| {
+        app.engine.multi_select_mode = enabled != 0;
+        app.engine.status_message = if app.engine.multi_select_mode {
+            "Multi-Select ON".to_string()
+        } else {
+            "Multi-Select OFF".to_string()
+        };
         app.engine.mark_dirty();
     });
 }
@@ -343,10 +439,12 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_addPrimitive(
     kind: JInt,
 ) {
     with_app((), |app| {
-        let id = app.engine.scene.add_primitive(kind);
+        let up = app.engine.camera.up_axis;
+        let id = app.engine.scene.add_primitive_at(kind, up, None);
         if let Some(name) = app.engine.scene.find(id).map(|o| o.name.clone()) {
             app.engine.status_message = format!("Added {name}");
         }
+        app.engine.bump_overlay();
         app.engine.mark_dirty();
     });
 }
@@ -359,16 +457,45 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_selectObject(
 ) {
     with_app((), |app| {
         if id < 0 {
-            app.engine.scene.selected_id = None;
+            app.engine.scene.deselect_all();
             app.engine.mark_dirty();
         } else {
             let uid = id as u32;
             if let Some(name) = app.engine.scene.find(uid).map(|o| o.name.clone()) {
-                app.engine.scene.selected_id = Some(uid);
+                app.engine.scene.select_only(uid);
                 app.engine.status_message = format!("Selected: {name}");
                 app.engine.mark_dirty();
             }
         }
+    });
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_toggleSelectObject(
+    _env: JNIEnv,
+    _cls: JClass,
+    id: JInt,
+) {
+    with_app((), |app| {
+        app.engine.scene.toggle_select(id as u32);
+        app.engine.mark_dirty();
+    });
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_selectAllAction(
+    _env: JNIEnv,
+    _cls: JClass,
+    mode: JInt,
+) {
+    with_app((), |app| {
+        match mode {
+            0 => app.engine.scene.select_all(),
+            1 => app.engine.scene.deselect_all(),
+            2 => app.engine.scene.invert_selection(),
+            _ => {}
+        }
+        app.engine.mark_dirty();
     });
 }
 
@@ -381,9 +508,325 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_toggleVisibility(
     with_app((), |app| {
         if let Some(obj) = app.engine.scene.find_mut(id as u32) {
             obj.visible = !obj.visible;
+            app.engine.bump_overlay();
             app.engine.mark_dirty();
         }
     });
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_toggleLock(
+    _env: JNIEnv,
+    _cls: JClass,
+    id: JInt,
+) {
+    with_app((), |app| {
+        if let Some(obj) = app.engine.scene.find_mut(id as u32) {
+            obj.locked = !obj.locked;
+            app.engine.mark_dirty();
+        }
+    });
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_renameObject(
+    env: JNIEnv,
+    _cls: JClass,
+    id: JInt,
+    newName: JString,
+) -> JString {
+    let name = unsafe { get_string(env, newName) };
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let res = app
+            .engine
+            .scene
+            .rename_object(id as u32, &name)
+            .map(|_| format!("Renamed to {name}"));
+        if res.is_ok() {
+            app.engine.mark_dirty();
+        }
+        result_to_msg(&mut app.engine, res)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_setTransformNumeric(
+    env: JNIEnv,
+    _cls: JClass,
+    px: JFloat,
+    py: JFloat,
+    pz: JFloat,
+    rx: JFloat,
+    ry: JFloat,
+    rz: JFloat,
+    sx: JFloat,
+    sy: JFloat,
+    sz: JFloat,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let res = app
+            .engine
+            .set_transform_numeric(
+                Vec3::new(px, py, pz),
+                Vec3::new(rx, ry, rz),
+                Vec3::new(sx, sy, sz),
+            )
+            .map(|_| "Transform updated".to_string());
+        result_to_msg(&mut app.engine, res)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_applyTransforms(
+    env: JNIEnv,
+    _cls: JClass,
+    applyLoc: JBoolean,
+    applyRot: JBoolean,
+    applyScale: JBoolean,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let res = app
+            .engine
+            .apply_transforms(applyLoc != 0, applyRot != 0, applyScale != 0);
+        result_to_msg(&mut app.engine, res)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_parentSelectedToActive(
+    env: JNIEnv,
+    _cls: JClass,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let res = app
+            .engine
+            .scene
+            .parent_selected_to_active()
+            .map(|n| format!("Parented {n} object(s)"));
+        if res.is_ok() {
+            app.engine.bump_overlay();
+            app.engine.mark_dirty();
+        }
+        result_to_msg(&mut app.engine, res)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_clearParentSelected(
+    env: JNIEnv,
+    _cls: JClass,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let res = app
+            .engine
+            .scene
+            .clear_parent_selected()
+            .map(|n| format!("Unparented {n} object(s)"));
+        if res.is_ok() {
+            app.engine.bump_overlay();
+            app.engine.mark_dirty();
+        }
+        result_to_msg(&mut app.engine, res)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_addCollection(
+    env: JNIEnv,
+    _cls: JClass,
+    name: JString,
+) -> JInt {
+    let n = unsafe { get_string(env, name) };
+    with_app(-1, |app| {
+        let id = app.engine.scene.add_collection(&n);
+        app.engine.status_message = "Added collection".to_string();
+        app.engine.mark_dirty();
+        id as JInt
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_renameCollection(
+    env: JNIEnv,
+    _cls: JClass,
+    colId: JInt,
+    newName: JString,
+) -> JString {
+    let n = unsafe { get_string(env, newName) };
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let res = app
+            .engine
+            .scene
+            .rename_collection(colId as u32, &n)
+            .map(|_| format!("Renamed collection to {n}"));
+        if res.is_ok() {
+            app.engine.mark_dirty();
+        }
+        result_to_msg(&mut app.engine, res)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_deleteCollection(
+    env: JNIEnv,
+    _cls: JClass,
+    colId: JInt,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let res = app
+            .engine
+            .scene
+            .delete_collection(colId as u32)
+            .map(|_| "Deleted collection".to_string());
+        if res.is_ok() {
+            app.engine.bump_overlay();
+            app.engine.mark_dirty();
+        }
+        result_to_msg(&mut app.engine, res)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_toggleCollectionVisibility(
+    _env: JNIEnv,
+    _cls: JClass,
+    colId: JInt,
+) {
+    with_app((), |app| {
+        if let Some(c) = app.engine.scene.find_collection_mut(colId as u32) {
+            c.visible = !c.visible;
+            app.engine.bump_overlay();
+            app.engine.mark_dirty();
+        }
+    });
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_toggleCollectionLock(
+    _env: JNIEnv,
+    _cls: JClass,
+    colId: JInt,
+) {
+    with_app((), |app| {
+        if let Some(c) = app.engine.scene.find_collection_mut(colId as u32) {
+            c.locked = !c.locked;
+            app.engine.mark_dirty();
+        }
+    });
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_cycleCollectionColor(
+    _env: JNIEnv,
+    _cls: JClass,
+    colId: JInt,
+) {
+    with_app((), |app| {
+        app.engine.scene.cycle_collection_color(colId as u32);
+        app.engine.mark_dirty();
+    });
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_moveSelectedToCollection(
+    env: JNIEnv,
+    _cls: JClass,
+    colId: JInt,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let res = app
+            .engine
+            .scene
+            .move_selected_to_collection(colId as u32)
+            .map(|n| format!("Moved {n} object(s)"));
+        if res.is_ok() {
+            app.engine.bump_overlay();
+            app.engine.mark_dirty();
+        }
+        result_to_msg(&mut app.engine, res)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_cursorAction(
+    env: JNIEnv,
+    _cls: JClass,
+    action: JInt,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let res = app.engine.cursor_action(action);
+        result_to_msg(&mut app.engine, res)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_placeCursorAtScreen(
+    _env: JNIEnv,
+    _cls: JClass,
+    x: JFloat,
+    y: JFloat,
+) {
+    with_app((), |app| {
+        app.engine.place_cursor_at_screen(x, y);
+    });
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_clipboardAction(
+    env: JNIEnv,
+    _cls: JClass,
+    action: JInt,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let res = app.engine.clipboard_action(action);
+        result_to_msg(&mut app.engine, res)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_measureAction(
+    env: JNIEnv,
+    _cls: JClass,
+    action: JInt,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let res = app.engine.measure_action(action);
+        result_to_msg(&mut app.engine, res)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_saveProjectBrs(
+    env: JNIEnv,
+    _cls: JClass,
+) -> JByteArray {
+    let bytes = with_app(Vec::new(), |app| project_brs::save_project(&app.engine));
+    unsafe { new_jbyte_array(env, &bytes) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_loadProjectBrs(
+    env: JNIEnv,
+    _cls: JClass,
+    bytes: JByteArray,
+) -> JString {
+    let data = unsafe { get_byte_array(env, bytes) };
+    let msg = with_app("ERR:Internal panic".to_string(), |app| {
+        let res = project_brs::load_project(&mut app.engine, &data);
+        result_to_msg(&mut app.engine, res)
+    });
+    unsafe { new_jstring(env, &msg) }
 }
 
 #[no_mangle]
@@ -392,15 +835,9 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_editAction(
     _cls: JClass,
     action: JInt,
 ) -> JString {
-    let msg = with_app("Error".to_string(), |app| match app.engine.edit_action(action) {
-        Ok(m) => {
-            app.engine.status_message = m.clone();
-            m
-        }
-        Err(e) => {
-            app.engine.status_message = e.clone();
-            format!("ERR:{e}")
-        }
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let res = app.engine.edit_action(action);
+        result_to_msg(&mut app.engine, res)
     });
     unsafe { new_jstring(env, &msg) }
 }
@@ -411,7 +848,7 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_pushMaterialUndo(
     _cls: JClass,
 ) {
     with_app((), |app| {
-        if app.engine.scene.selected_id.is_some() {
+        if app.engine.scene.active_id.is_some() {
             app.engine.scene.push_undo();
         }
     });
@@ -445,6 +882,7 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_undo(
     with_app((), |app| {
         if app.engine.scene.undo() {
             app.engine.status_message = "Undo".to_string();
+            app.engine.bump_overlay();
             app.engine.mark_dirty();
         }
     });
@@ -458,6 +896,7 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_redo(
     with_app((), |app| {
         if app.engine.scene.redo() {
             app.engine.status_message = "Redo".to_string();
+            app.engine.bump_overlay();
             app.engine.mark_dirty();
         }
     });
@@ -470,7 +909,6 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_onTrimMemory(
     level: JInt,
 ) {
     with_app((), |app| {
-        // TRIM_MEMORY_RUNNING_CRITICAL = 15, TRIM_MEMORY_COMPLETE = 80, TRIM_MEMORY_UI_HIDDEN = 20
         let keep = if level >= 15 && level < 20 || level >= 60 {
             4
         } else {

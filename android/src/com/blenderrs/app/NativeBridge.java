@@ -20,6 +20,11 @@ public final class NativeBridge {
     public static native void setShadingMode(int mode);
     public static native void setToolMode(int mode);
     public static native void setAxisConstraint(int axis);
+    public static native void setTransformSpace(int space);
+    public static native void setUpAxis(int axis);
+    public static native void setSnapSettings(boolean enabled, float moveStep, float rotDeg, float scaleStep);
+    public static native void setMultiSelectMode(boolean enabled);
+
     public static native void setCameraPreset(int preset);
     public static native void toggleOrtho();
     public static native void toggleGrid();
@@ -28,7 +33,37 @@ public final class NativeBridge {
 
     public static native void addPrimitive(int kind);
     public static native void selectObject(int id);
+    public static native void toggleSelectObject(int id);
+    public static native void selectAllAction(int mode);
     public static native void toggleVisibility(int id);
+    public static native void toggleLock(int id);
+    public static native String renameObject(int id, String newName);
+
+    public static native String setTransformNumeric(
+            float px, float py, float pz,
+            float rx, float ry, float rz,
+            float sx, float sy, float sz
+    );
+    public static native String applyTransforms(boolean applyLoc, boolean applyRot, boolean applyScale);
+    public static native String parentSelectedToActive();
+    public static native String clearParentSelected();
+
+    public static native int addCollection(String name);
+    public static native String renameCollection(int colId, String newName);
+    public static native String deleteCollection(int colId);
+    public static native void toggleCollectionVisibility(int colId);
+    public static native void toggleCollectionLock(int colId);
+    public static native void cycleCollectionColor(int colId);
+    public static native String moveSelectedToCollection(int colId);
+
+    public static native String cursorAction(int action);
+    public static native void placeCursorAtScreen(float x, float y);
+    public static native String clipboardAction(int action);
+    public static native String measureAction(int action);
+
+    public static native byte[] saveProjectBrs();
+    public static native String loadProjectBrs(byte[] bytes);
+
     public static native String editAction(int action);
     public static native void pushMaterialUndo();
     public static native void setMaterial(float r, float g, float b, float metallic, float roughness);

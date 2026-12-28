@@ -1,0 +1,152 @@
+package com.blenderrs.app;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+
+import java.util.Locale;
+
+public final class Strings {
+    private static final String PREFS = "blender_rs_prefs";
+    private static final String KEY_LANG = "ui_lang";
+
+    private static boolean arabic = false;
+
+    private Strings() {}
+
+    public static void load(Context ctx) {
+        SharedPreferences p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        String saved = p.getString(KEY_LANG, null);
+        if (saved == null) {
+            arabic = "ar".equals(Locale.getDefault().getLanguage());
+        } else {
+            arabic = "ar".equals(saved);
+        }
+    }
+
+    public static boolean isArabic() {
+        return arabic;
+    }
+
+    public static void toggle(Context ctx) {
+        arabic = !arabic;
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_LANG, arabic ? "ar" : "en")
+                .apply();
+    }
+
+    public static String t(String en, String ar) {
+        return arabic ? ar : en;
+    }
+
+    public static String shadeWire() { return t("Wire", "سلكي"); }
+    public static String shadeSolid() { return t("Solid", "صلب"); }
+    public static String shadeMat() { return t("Mat", "خامة"); }
+    public static String shadeXRay() { return t("X-Ray", "أشعة"); }
+
+    public static String camFront() { return t("Front", "أمام"); }
+    public static String camRight() { return t("Right", "يمين"); }
+    public static String camTop() { return t("Top", "أعلى"); }
+    public static String camIso() { return t("Iso", "مائل"); }
+    public static String persp() { return t("Persp", "منظوري"); }
+    public static String ortho() { return t("Ortho", "متوازي"); }
+    public static String grid() { return t("Grid", "شبكة"); }
+    public static String light() { return t("Light", "إضاءة"); }
+    public static String snap() { return t("Snap", "التقاط"); }
+    public static String worldSpace() { return t("World", "عالمي"); }
+    public static String localSpace() { return t("Local", "محلي"); }
+    public static String undo() { return t("Undo", "تراجع"); }
+    public static String redo() { return t("Redo", "إعادة"); }
+    public static String saveBrs() { return t("Save", "حفظ"); }
+    public static String openBrs() { return t("Open", "فتح"); }
+    public static String imp() { return t("Import", "استيراد"); }
+    public static String exp() { return t("Export", "تصدير"); }
+    public static String inspector() { return t("Inspector", "المفتش"); }
+    public static String close() { return t("Close", "إغلاق"); }
+    public static String langChip() { return arabic ? "EN" : "عربي"; }
+
+    public static String secOutliner() { return t("OUTLINER", "المشهد والعناصر"); }
+    public static String secTransform() { return t("TRANSFORM & HIERARCHY", "التحويل والتسلسل"); }
+    public static String secCursorClip() { return t("CURSOR · CLIPBOARD · MEASURE", "المؤشر · الحافظة · القياس"); }
+    public static String secAdd() { return t("+ ADD PRIMITIVE", "+ إضافة شكل"); }
+    public static String secEdit() { return t("EDIT / MESH OPS", "عمليات الشبكة"); }
+    public static String secMaterial() { return t("MATERIAL", "الخامة"); }
+
+    public static String searchHint() { return t("Search objects...", "بحث في الكائنات..."); }
+    public static String filterAll() { return t("All", "الكل"); }
+    public static String filterVis() { return t("Vis", "مرئي"); }
+    public static String filterSel() { return t("Sel", "محدد"); }
+    public static String selAll() { return t("All", "تحديد الكل"); }
+    public static String selNone() { return t("None", "إلغاء"); }
+    public static String selInv() { return t("Invert", "عكس"); }
+    public static String addCollection() { return t("+ Collection", "+ مجموعة"); }
+    public static String moveSelHere() { return t("+Sel", "+نقل"); }
+
+    public static String editXyz() { return t("Edit XYZ", "تعديل الأرقام"); }
+    public static String applyXform() { return t("Apply Xform", "تطبيق التحويل"); }
+    public static String parentToActive() { return t("Parent→Act", "ربط بالأصل"); }
+    public static String clearParent() { return t("Unparent", "فك الربط"); }
+    public static String snapSetup() { return t("Snap Setup", "إعداد الالتقاط"); }
+
+    public static String copy() { return t("Copy", "نسخ"); }
+    public static String paste() { return t("Paste", "لصق"); }
+    public static String dup() { return t("Duplicate", "تكرار"); }
+    public static String instDup() { return t("Instance", "نسخة مرجعية"); }
+    public static String unlinkMesh() { return t("Unlink", "فصل الشبكة"); }
+    public static String origGeom() { return t("Orig→Geom", "الأصل→المركز"); }
+    public static String origCur() { return t("Orig→Cur", "الأصل→المؤشر"); }
+    public static String origFloor() { return t("Orig→Floor", "الأصل→الأرض"); }
+    public static String selToCur() { return t("Sel→Cur", "المحدد→المؤشر"); }
+    public static String curToZero() { return t("Cur→0", "المؤشر→0"); }
+    public static String curToSel() { return t("Cur→Sel", "المؤشر→المحدد"); }
+    public static String measureSel() { return t("Measure Sel", "قياس المحدد"); }
+    public static String clearMsr() { return t("Clear Msr", "مسح القياس"); }
+    public static String deleteSelected() { return t("Delete Selected", "حذف المحدد"); }
+
+    public static String metallic() { return t("Metallic", "المعدنية"); }
+    public static String roughness() { return t("Roughness", "الخشونة"); }
+
+    public static String[] primNames() {
+        return arabic
+                ? new String[]{"مكعب", "كرة UV", "كرة أيكو", "أسطوانة", "مخروط", "حلقة", "مستوى"}
+                : new String[]{"Cube", "UV Sphere", "Icosphere", "Cylinder", "Cone", "Torus", "Plane"};
+    }
+
+    public static String[] editNames() {
+        return arabic
+                ? new String[]{
+                    "تقسيم", "تنعيم",
+                    "عكس X", "التواء Y",
+                    "تبديل التظليل", "إعادة عمودية",
+                    "قلب الوجوه", "توسيط الأصل",
+                    "تكرار", "إعادة ضبط"
+                }
+                : new String[]{
+                    "Subdivide", "Smooth",
+                    "Mirror X", "Twist Y",
+                    "Shade Toggle", "Recalc Norm",
+                    "Flip Normals", "Center Orig",
+                    "Duplicate", "Reset Xform"
+                };
+    }
+
+    public static String[] pieLabels() {
+        return arabic
+                ? new String[]{"تظليل", "+ مكعب", "عالمي/محلي", "تكرار", "تركيز", "مؤشر هنا", "التقاط", "قياس"}
+                : new String[]{"Shade", "+ Cube", "Space", "Duplicate", "Frame", "Cursor Here", "Snap", "Measure"};
+    }
+
+    public static String ok() { return t("OK", "موافق"); }
+    public static String cancel() { return t("Cancel", "إلغاء"); }
+    public static String save() { return t("Save", "حفظ"); }
+    public static String delete() { return t("Delete", "حذف"); }
+    public static String restore() { return t("Restore", "استعادة"); }
+    public static String discard() { return t("Discard", "تجاهل"); }
+
+    public static String recoveryTitle() { return t("Recover Unsaved Work", "استعادة العمل غير المحفوظ"); }
+    public static String recoveryMsg() {
+        return t("An autosaved .brs project was found from your last session. Restore it?",
+                "تم العثور على مشروع محفوظ تلقائياً (.brs) من الجلسة السابقة. هل تريد استعادته؟");
+    }
+    public static String errTitle() { return t("Error", "خطأ"); }
+}

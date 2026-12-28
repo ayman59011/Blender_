@@ -176,7 +176,24 @@ pub fn parse_obj(input: &str) -> Result<Vec<ImportedObject>, String> {
     Ok(objects)
 }
 
-/// Exports visible scene objects to Wavefront OBJ format with world transforms applied.
+use crate::scene::Scene;
+
+/// Exports effectively visible scene objects with full parent-child world transforms applied.
+pub fn export_obj_scene(scene: &Scene) -> String {
+    let mut out = String::from("# Exported from Blender Mobile RS (Rust 3D Engine)\n");
+    let mut v_offset: usize = 1;
+
+    for obj in &scene.objects {
+        if !scene.is_object_effectively_visible(obj) {
+            continue;
+        }
+        append_obj_mesh(&mut out, obj, scene.world_matrix(obj.id), &mut v_offset);
+    }
+
+    out
+}
+
+/// Exports visible scene objects to Wavefront OBJ format with local transforms applied.
 pub fn export_obj(objects: &[SceneObject]) -> String {
     let mut out = String::from("# Exported from Blender Mobile RS (Rust 3D Engine)\n");
     let mut v_offset: usize = 1;
@@ -185,41 +202,44 @@ pub fn export_obj(objects: &[SceneObject]) -> String {
         if !obj.visible {
             continue;
         }
-        let clean_name: String = obj
-            .name
-            .chars()
-            .map(|c| if c.is_alphanumeric() || c == '_' || c == '-' { c } else { '_' })
-            .collect();
-        let _ = writeln!(out, "\no {}", clean_name);
-
-        let model: Mat4 = obj.transform.to_mat4();
-        let nmat = model.normal_mat3();
-
-        for v in &obj.mesh.vertices {
-            let p = model.transform_point(v.position());
-            let _ = writeln!(out, "v {:.6} {:.6} {:.6}", p.x, p.y, p.z);
-        }
-        for v in &obj.mesh.vertices {
-            let _ = writeln!(out, "vt {:.6} {:.6}", v.uv[0], v.uv[1]);
-        }
-        for v in &obj.mesh.vertices {
-            let n = v.norm();
-            let wn = Vec3::new(
-                nmat[0] * n.x + nmat[3] * n.y + nmat[6] * n.z,
-                nmat[1] * n.x + nmat[4] * n.y + nmat[7] * n.z,
-                nmat[2] * n.x + nmat[5] * n.y + nmat[8] * n.z,
-            )
-            .normalized_or(Vec3::Y);
-            let _ = writeln!(out, "vn {:.6} {:.6} {:.6}", wn.x, wn.y, wn.z);
-        }
-        for tri in obj.mesh.indices.chunks_exact(3) {
-            let a = tri[0] as usize + v_offset;
-            let b = tri[1] as usize + v_offset;
-            let c = tri[2] as usize + v_offset;
-            let _ = writeln!(out, "f {a}/{a}/{a} {b}/{b}/{b} {c}/{c}/{c}");
-        }
-        v_offset += obj.mesh.vertices.len();
+        append_obj_mesh(&mut out, obj, obj.transform.to_mat4(), &mut v_offset);
     }
 
     out
+}
+
+fn append_obj_mesh(out: &mut String, obj: &SceneObject, model: Mat4, v_offset: &mut usize) {
+    let clean_name: String = obj
+        .name
+        .chars()
+        .map(|c| if c.is_alphanumeric() || c == '_' || c == '-' { c } else { '_' })
+        .collect();
+    let _ = writeln!(out, "\no {}", clean_name);
+
+    let nmat = model.normal_mat3();
+
+    for v in &obj.mesh.vertices {
+        let p = model.transform_point(v.position());
+        let _ = writeln!(out, "v {:.6} {:.6} {:.6}", p.x, p.y, p.z);
+    }
+    for v in &obj.mesh.vertices {
+        let _ = writeln!(out, "vt {:.6} {:.6}", v.uv[0], v.uv[1]);
+    }
+    for v in &obj.mesh.vertices {
+        let n = v.norm();
+        let wn = Vec3::new(
+            nmat[0] * n.x + nmat[3] * n.y + nmat[6] * n.z,
+            nmat[1] * n.x + nmat[4] * n.y + nmat[7] * n.z,
+            nmat[2] * n.x + nmat[5] * n.y + nmat[8] * n.z,
+        )
+        .normalized_or(Vec3::Y);
+        let _ = writeln!(out, "vn {:.6} {:.6} {:.6}", wn.x, wn.y, wn.z);
+    }
+    for tri in obj.mesh.indices.chunks_exact(3) {
+        let a = tri[0] as usize + *v_offset;
+        let b = tri[1] as usize + *v_offset;
+        let c = tri[2] as usize + *v_offset;
+        let _ = writeln!(out, "f {a}/{a}/{a} {b}/{b}/{b} {c}/{c}/{c}");
+    }
+    *v_offset += obj.mesh.vertices.len();
 }

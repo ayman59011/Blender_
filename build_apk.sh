@@ -52,9 +52,7 @@ javac --release 11 \
     -classpath "$PLATFORM_JAR" \
     -d "$BUILD_DIR/classes" \
     "$BUILD_DIR/gen/com/blenderrs/app/R.java" \
-    "$ROOT/android/src/com/blenderrs/app/NativeBridge.java" \
-    "$ROOT/android/src/com/blenderrs/app/BlenderGLSurfaceView.java" \
-    "$ROOT/android/src/com/blenderrs/app/MainActivity.java"
+    $(find "$ROOT/android/src" -name "*.java" | sort)
 
 echo "==> Converting bytecode to DEX with d8..."
 "$D8" --min-api 24 --lib "$PLATFORM_JAR" --output "$BUILD_DIR/dex" \

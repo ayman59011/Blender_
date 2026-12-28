@@ -1,14 +1,16 @@
 #![cfg(target_os = "android")]
 
-use crate::engine::{Engine, LightPreset};
+use crate::camera::UpAxis;
+use crate::engine::{Engine, GizmoHandle, LightPreset};
 use crate::gl::raw::*;
-use crate::math::{Mat4, Vec3};
+use crate::math::{Mat4, Vec3, PI};
 use crate::mesh::{Mesh, Vertex};
-use crate::scene::{AxisConstraint, ShadingMode, ToolMode};
-use std::collections::HashMap;
+use crate::scene::{ShadingMode, ToolMode};
+use std::collections::{HashMap, HashSet};
 use std::ffi::{c_void, CString};
 use std::mem::size_of;
 use std::ptr;
+use std::sync::Arc;
 
 struct GpuMesh {
     vao: GLuint,
@@ -76,20 +78,39 @@ pub struct Renderer {
     bg_prog: BgProgram,
 
     bg_vao: GLuint,
+
     grid_vao: GLuint,
     grid_vbo: GLuint,
     grid_count: GLsizei,
+    last_grid_up_axis: Option<UpAxis>,
 
     gizmo_vao: GLuint,
     gizmo_vbo: GLuint,
     gizmo_count: GLsizei,
-    last_gizmo_highlight: Option<i32>,
+    last_gizmo_key: Option<(i32, i32)>,
+
+    trackball_vao: GLuint,
+    trackball_vbo: GLuint,
+    trackball_count: GLsizei,
+
+    glyph_vao: GLuint,
+    glyph_vbo: GLuint,
+
+    cursor_vao: GLuint,
+    cursor_vbo: GLuint,
+    cursor_count: GLsizei,
+
+    overlay_vao: GLuint,
+    overlay_vbo: GLuint,
+    overlay_count: GLsizei,
+    last_overlay_versions: (u64, u64),
 
     triad_vao: GLuint,
     triad_vbo: GLuint,
     triad_count: GLsizei,
 
-    gpu_meshes: HashMap<u32, GpuMesh>,
+    /// Keyed by `Arc::as_ptr(&obj.mesh) as usize` so instanced objects share one GPU VBO/VAO!
+    gpu_meshes: HashMap<usize, GpuMesh>,
 }
 
 fn compile_shader(kind: GLenum, src: &str) -> Result<GLuint, String> {
@@ -222,7 +243,6 @@ void main() {
 
     vec3 color;
     if (uMode == 0) {
-        // Blender Solid Studio MatCap-style shading
         float wrap = max((dot(N, L) + 0.35) / 1.35, 0.0);
         float spec = pow(max(dot(N, H), 0.0), 28.0) * 0.25;
         vec3 base = mix(uBaseColor, vec3(0.80, 0.80, 0.82), 0.35);
@@ -230,7 +250,6 @@ void main() {
               + vec3(spec)
               + rim * vec3(0.14, 0.15, 0.18);
     } else if (uMode == 1) {
-        // PBR-lite Material shading
         float r = clamp(uRoughness, 0.08, 1.0);
         float shininess = mix(128.0, 6.0, r * r);
         vec3 f0 = mix(vec3(0.04), uBaseColor, uMetallic);
@@ -243,7 +262,6 @@ void main() {
               + spec2
               + rim * mix(vec3(0.08), uBaseColor, uMetallic) * 0.35;
     } else {
-        // X-Ray translucent shading
         float f = pow(1.0 - ndv, 1.5);
         color = uBaseColor * (0.45 + 0.55 * ndl) + vec3(0.22, 0.28, 0.38) * f;
     }
@@ -252,7 +270,6 @@ void main() {
         color += vec3(0.06, 0.025, 0.0) * rim;
     }
 
-    // Subtle gamma lift for linear-ish look
     color = pow(clamp(color, 0.0, 1.0), vec3(1.0 / 1.08));
     fragColor = vec4(color, uAlpha);
 }
@@ -307,7 +324,56 @@ fn push_line(buf: &mut Vec<f32>, a: Vec3, b: Vec3, color: [f32; 4]) {
     buf.extend_from_slice(&[b.x, b.y, b.z, color[0], color[1], color[2], color[3]]);
 }
 
-fn build_grid_data() -> Vec<f32> {
+fn push_circle(buf: &mut Vec<f32>, center: Vec3, u: Vec3, v: Vec3, radius: f32, segs: usize, color: [f32; 4]) {
+    for i in 0..segs {
+        let a0 = (i as f32 / segs as f32) * 2.0 * PI;
+        let a1 = ((i + 1) as f32 / segs as f32) * 2.0 * PI;
+        let (s0, c0) = a0.sin_cos();
+        let (s1, c1) = a1.sin_cos();
+        let p0 = center + (u * c0 + v * s0) * radius;
+        let p1 = center + (u * c1 + v * s1) * radius;
+        push_line(buf, p0, p1, color);
+    }
+}
+
+fn push_wire_cube(buf: &mut Vec<f32>, c: Vec3, half: f32, color: [f32; 4]) {
+    let corners = [
+        c + Vec3::new(-half, -half, -half),
+        c + Vec3::new(half, -half, -half),
+        c + Vec3::new(half, half, -half),
+        c + Vec3::new(-half, half, -half),
+        c + Vec3::new(-half, -half, half),
+        c + Vec3::new(half, -half, half),
+        c + Vec3::new(half, half, half),
+        c + Vec3::new(-half, half, half),
+    ];
+    let edges = [
+        (0, 1), (1, 2), (2, 3), (3, 0),
+        (4, 5), (5, 6), (6, 7), (7, 4),
+        (0, 4), (1, 5), (2, 6), (3, 7),
+    ];
+    for (a, b) in edges {
+        push_line(buf, corners[a], corners[b], color);
+    }
+}
+
+fn push_diamond(buf: &mut Vec<f32>, c: Vec3, r: f32, color: [f32; 4]) {
+    let px = c + Vec3::new(r, 0.0, 0.0);
+    let nx = c - Vec3::new(r, 0.0, 0.0);
+    let py = c + Vec3::new(0.0, r, 0.0);
+    let ny = c - Vec3::new(0.0, r, 0.0);
+    let pz = c + Vec3::new(0.0, 0.0, r);
+    let nz = c - Vec3::new(0.0, 0.0, r);
+    for (a, b) in [
+        (px, py), (py, nx), (nx, ny), (ny, px),
+        (pz, px), (pz, py), (pz, nx), (pz, ny),
+        (nz, px), (nz, py), (nz, nx), (nz, ny),
+    ] {
+        push_line(buf, a, b, color);
+    }
+}
+
+fn build_grid_data(up_axis: UpAxis) -> Vec<f32> {
     let mut data = Vec::new();
     let half = 16i32;
     let minor = [0.32, 0.32, 0.34, 0.45];
@@ -315,59 +381,219 @@ fn build_grid_data() -> Vec<f32> {
     for i in -half..=half {
         let f = i as f32;
         if i == 0 {
-            // X axis (red) and Z axis (blue) matching Blender floor axes
-            push_line(&mut data, Vec3::new(-half as f32, 0.0, 0.0), Vec3::new(half as f32, 0.0, 0.0), [0.85, 0.25, 0.25, 0.85]);
-            push_line(&mut data, Vec3::new(0.0, 0.0, -half as f32), Vec3::new(0.0, 0.0, half as f32), [0.28, 0.50, 0.90, 0.85]);
+            match up_axis {
+                UpAxis::YUp => {
+                    push_line(&mut data, Vec3::new(-half as f32, 0.0, 0.0), Vec3::new(half as f32, 0.0, 0.0), [0.85, 0.25, 0.25, 0.85]);
+                    push_line(&mut data, Vec3::new(0.0, 0.0, -half as f32), Vec3::new(0.0, 0.0, half as f32), [0.28, 0.50, 0.90, 0.85]);
+                }
+                UpAxis::ZUp => {
+                    push_line(&mut data, Vec3::new(-half as f32, 0.0, 0.0), Vec3::new(half as f32, 0.0, 0.0), [0.85, 0.25, 0.25, 0.85]);
+                    push_line(&mut data, Vec3::new(0.0, -half as f32, 0.0), Vec3::new(0.0, half as f32, 0.0), [0.34, 0.84, 0.28, 0.85]);
+                }
+            }
         } else {
             let c = if i % 4 == 0 { major } else { minor };
             let fade = 1.0 - (f.abs() / (half as f32 + 2.0)).powi(2);
             let cf = [c[0], c[1], c[2], c[3] * fade];
-            push_line(&mut data, Vec3::new(f, 0.0, -half as f32), Vec3::new(f, 0.0, half as f32), cf);
-            push_line(&mut data, Vec3::new(-half as f32, 0.0, f), Vec3::new(half as f32, 0.0, f), cf);
+            match up_axis {
+                UpAxis::YUp => {
+                    push_line(&mut data, Vec3::new(f, 0.0, -half as f32), Vec3::new(f, 0.0, half as f32), cf);
+                    push_line(&mut data, Vec3::new(-half as f32, 0.0, f), Vec3::new(half as f32, 0.0, f), cf);
+                }
+                UpAxis::ZUp => {
+                    push_line(&mut data, Vec3::new(f, -half as f32, 0.0), Vec3::new(f, half as f32, 0.0), cf);
+                    push_line(&mut data, Vec3::new(-half as f32, f, 0.0), Vec3::new(half as f32, f, 0.0), cf);
+                }
+            }
         }
     }
     data
 }
 
-fn build_gizmo_data(highlight: Option<AxisConstraint>) -> Vec<f32> {
+fn build_gizmo_data(tool: ToolMode, highlight: GizmoHandle) -> Vec<f32> {
     let mut data = Vec::new();
-    let axes = [
-        (AxisConstraint::X, Vec3::X, Vec3::Y, [0.95, 0.24, 0.26, 1.0]),
-        (AxisConstraint::Y, Vec3::Y, Vec3::Z, [0.36, 0.88, 0.28, 1.0]),
-        (AxisConstraint::Z, Vec3::Z, Vec3::X, [0.25, 0.54, 1.00, 1.0]),
-    ];
-    for (axis, dir, perp, base_col) in axes {
-        let col = if highlight == Some(axis) {
-            [1.0, 0.92, 0.30, 1.0]
-        } else {
-            base_col
-        };
-        let tip = dir;
-        let head = dir * 0.82;
-        let side = dir.cross(perp) * 0.065;
-        let perp2 = perp * 0.065;
+    let yellow = [1.0, 0.92, 0.30, 1.0];
+    let col_x = [0.95, 0.24, 0.26, 1.0];
+    let col_y = [0.36, 0.88, 0.28, 1.0];
+    let col_z = [0.25, 0.54, 1.00, 1.0];
 
-        push_line(&mut data, Vec3::ZERO, tip, col);
-        // Thickening cross lines so arrows are crisp on high-DPI mobile screens
-        push_line(&mut data, perp * 0.008, head + perp * 0.008, col);
-        push_line(&mut data, -perp * 0.008, head - perp * 0.008, col);
-        push_line(&mut data, side * 0.12, head + side * 0.12, col);
-        push_line(&mut data, -side * 0.12, head - side * 0.12, col);
-
-        // Arrowhead pyramid wireframe
-        let c1 = head + perp2;
-        let c2 = head - perp2;
-        let c3 = head + side;
-        let c4 = head - side;
-        push_line(&mut data, tip, c1, col);
-        push_line(&mut data, tip, c2, col);
-        push_line(&mut data, tip, c3, col);
-        push_line(&mut data, tip, c4, col);
-        push_line(&mut data, c1, c3, col);
-        push_line(&mut data, c3, c2, col);
-        push_line(&mut data, c2, c4, col);
-        push_line(&mut data, c4, c1, col);
+    match tool {
+        ToolMode::Rotate => {
+            push_circle(&mut data, Vec3::ZERO, Vec3::Y, Vec3::Z, 1.0, 48, if highlight == GizmoHandle::AxisX { yellow } else { col_x });
+            push_circle(&mut data, Vec3::ZERO, Vec3::X, Vec3::Z, 1.0, 48, if highlight == GizmoHandle::AxisY { yellow } else { col_y });
+            push_circle(&mut data, Vec3::ZERO, Vec3::X, Vec3::Y, 1.0, 48, if highlight == GizmoHandle::AxisZ { yellow } else { col_z });
+            push_line(&mut data, Vec3::new(-0.08, 0.0, 0.0), Vec3::new(0.08, 0.0, 0.0), [0.92, 0.92, 0.94, 0.8]);
+            push_line(&mut data, Vec3::new(0.0, -0.08, 0.0), Vec3::new(0.0, 0.08, 0.0), [0.92, 0.92, 0.94, 0.8]);
+            push_line(&mut data, Vec3::new(0.0, 0.0, -0.08), Vec3::new(0.0, 0.0, 0.08), [0.92, 0.92, 0.94, 0.8]);
+        }
+        ToolMode::Scale => {
+            let axes = [
+                (GizmoHandle::AxisX, Vec3::X, col_x),
+                (GizmoHandle::AxisY, Vec3::Y, col_y),
+                (GizmoHandle::AxisZ, Vec3::Z, col_z),
+            ];
+            for (h, dir, base_col) in axes {
+                let col = if highlight == h { yellow } else { base_col };
+                push_line(&mut data, Vec3::ZERO, dir * 0.90, col);
+                push_wire_cube(&mut data, dir * 0.95, 0.075, col);
+            }
+            let ccol = if highlight == GizmoHandle::FreeCenter { yellow } else { [0.95, 0.95, 0.97, 0.95] };
+            push_diamond(&mut data, Vec3::ZERO, 0.14, ccol);
+        }
+        _ => {
+            // Move arrows + XY/XZ/YZ plane squares + center free handle
+            let axes = [
+                (GizmoHandle::AxisX, Vec3::X, Vec3::Y, col_x),
+                (GizmoHandle::AxisY, Vec3::Y, Vec3::Z, col_y),
+                (GizmoHandle::AxisZ, Vec3::Z, Vec3::X, col_z),
+            ];
+            for (h, dir, perp, base_col) in axes {
+                let col = if highlight == h { yellow } else { base_col };
+                let tip = dir;
+                let head = dir * 0.82;
+                let side = dir.cross(perp) * 0.065;
+                let perp2 = perp * 0.065;
+                push_line(&mut data, Vec3::ZERO, tip, col);
+                push_line(&mut data, perp * 0.008, head + perp * 0.008, col);
+                push_line(&mut data, -perp * 0.008, head - perp * 0.008, col);
+                let c1 = head + perp2;
+                let c2 = head - perp2;
+                let c3 = head + side;
+                let c4 = head - side;
+                push_line(&mut data, tip, c1, col);
+                push_line(&mut data, tip, c2, col);
+                push_line(&mut data, tip, c3, col);
+                push_line(&mut data, tip, c4, col);
+                push_line(&mut data, c1, c3, col);
+                push_line(&mut data, c3, c2, col);
+                push_line(&mut data, c2, c4, col);
+                push_line(&mut data, c4, c1, col);
+            }
+            // Plane squares (0.22..0.44)
+            let p_lo = 0.22;
+            let p_hi = 0.44;
+            let planes = [
+                (GizmoHandle::PlaneXY, Vec3::X, Vec3::Y, [0.25, 0.54, 1.0, 0.9]),
+                (GizmoHandle::PlaneXZ, Vec3::X, Vec3::Z, [0.36, 0.88, 0.28, 0.9]),
+                (GizmoHandle::PlaneYZ, Vec3::Y, Vec3::Z, [0.95, 0.24, 0.26, 0.9]),
+            ];
+            for (ph, u, v, bc) in planes {
+                let col = if highlight == ph { yellow } else { bc };
+                let a = u * p_lo + v * p_lo;
+                let b = u * p_hi + v * p_lo;
+                let c = u * p_hi + v * p_hi;
+                let d = u * p_lo + v * p_hi;
+                push_line(&mut data, a, b, col);
+                push_line(&mut data, b, c, col);
+                push_line(&mut data, c, d, col);
+                push_line(&mut data, d, a, col);
+                push_line(&mut data, a, c, [col[0], col[1], col[2], 0.45]);
+            }
+            let ccol = if highlight == GizmoHandle::FreeCenter { yellow } else { [0.95, 0.95, 0.97, 0.95] };
+            push_diamond(&mut data, Vec3::ZERO, 0.11, ccol);
+        }
     }
+    data
+}
+
+fn build_cursor_data() -> Vec<f32> {
+    let mut data = Vec::new();
+    let red = [0.98, 0.26, 0.28, 0.95];
+    let white = [0.96, 0.96, 0.98, 0.95];
+    // Alternating ring segments
+    let segs = 24usize;
+    for i in 0..segs {
+        let a0 = (i as f32 / segs as f32) * 2.0 * PI;
+        let a1 = ((i + 1) as f32 / segs as f32) * 2.0 * PI;
+        let p0 = Vec3::new(a0.cos(), a0.sin(), 0.0) * 0.72;
+        let p1 = Vec3::new(a1.cos(), a1.sin(), 0.0) * 0.72;
+        let c = if (i / 3) % 2 == 0 { red } else { white };
+        push_line(&mut data, p0, p1, c);
+    }
+    // Crosshair lines (slightly wider than ring)
+    push_line(&mut data, Vec3::new(-1.15, 0.0, 0.0), Vec3::new(-0.4, 0.0, 0.0), white);
+    push_line(&mut data, Vec3::new(0.4, 0.0, 0.0), Vec3::new(1.15, 0.0, 0.0), white);
+    push_line(&mut data, Vec3::new(0.0, -1.15, 0.0), Vec3::new(0.0, -0.4, 0.0), white);
+    push_line(&mut data, Vec3::new(0.0, 0.4, 0.0), Vec3::new(0.0, 1.15, 0.0), white);
+    data
+}
+
+fn build_glyph_data() -> Vec<f32> {
+    // 3D position-only vertices (stride 3 floats) packed as:
+    // X: start=0 count=4 | Y: start=4 count=6 | Z: start=10 count=6
+    vec![
+        // 'X'
+        -0.42, -0.5, 0.0,  0.42,  0.5, 0.0,
+        -0.42,  0.5, 0.0,  0.42, -0.5, 0.0,
+        // 'Y'
+        -0.42,  0.5, 0.0,  0.0,   0.0, 0.0,
+         0.42,  0.5, 0.0,  0.0,   0.0, 0.0,
+         0.0,   0.0, 0.0,  0.0,  -0.5, 0.0,
+        // 'Z'
+        -0.42,  0.5, 0.0,  0.42,  0.5, 0.0,
+         0.42,  0.5, 0.0, -0.42, -0.5, 0.0,
+        -0.42, -0.5, 0.0,  0.42, -0.5, 0.0,
+    ]
+}
+
+fn build_overlay_data(engine: &Engine) -> Vec<f32> {
+    let mut data = Vec::new();
+
+    // 1. Dashed parent -> child relationship lines
+    let rel_col = [0.68, 0.72, 0.78, 0.55];
+    for obj in &engine.scene.objects {
+        if let Some(pid) = obj.parent_id {
+            if let Some(pobj) = engine.scene.find(pid) {
+                if engine.scene.is_object_effectively_visible(obj)
+                    && engine.scene.is_object_effectively_visible(pobj)
+                {
+                    let cw = engine.scene.world_matrix(obj.id);
+                    let pw = engine.scene.world_matrix(pid);
+                    let a = Vec3::new(pw.m[12], pw.m[13], pw.m[14]);
+                    let b = Vec3::new(cw.m[12], cw.m[13], cw.m[14]);
+                    let steps = 10usize;
+                    for i in (0..steps).step_by(2) {
+                        let t0 = i as f32 / steps as f32;
+                        let t1 = (i + 1) as f32 / steps as f32;
+                        push_line(&mut data, a.lerp(b, t0), a.lerp(b, t1), rel_col);
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. Measure tool ruler lines, endpoint ticks, and 3-point angle arc
+    let pts = &engine.measure_points;
+    let cyan = [0.18, 0.92, 0.98, 1.0];
+    let yellow = [1.0, 0.88, 0.24, 1.0];
+    for p in pts {
+        let s = 0.14;
+        push_line(&mut data, *p - Vec3::X * s, *p + Vec3::X * s, cyan);
+        push_line(&mut data, *p - Vec3::Y * s, *p + Vec3::Y * s, cyan);
+        push_line(&mut data, *p - Vec3::Z * s, *p + Vec3::Z * s, cyan);
+    }
+    if pts.len() >= 2 {
+        push_line(&mut data, pts[0], pts[1], cyan);
+    }
+    if pts.len() >= 3 {
+        push_line(&mut data, pts[1], pts[2], cyan);
+        let ba = pts[0] - pts[1];
+        let bc = pts[2] - pts[1];
+        if ba.length() > 1e-4 && bc.length() > 1e-4 {
+            let u = ba.normalized();
+            let v_raw = bc.normalized();
+            let radius = ba.length().min(bc.length()) * 0.35;
+            let segs = 16usize;
+            for i in 0..segs {
+                let t0 = i as f32 / segs as f32;
+                let t1 = (i + 1) as f32 / segs as f32;
+                let d0 = u.lerp(v_raw, t0).normalized_or(u);
+                let d1 = u.lerp(v_raw, t1).normalized_or(u);
+                push_line(&mut data, pts[1] + d0 * radius, pts[1] + d1 * radius, yellow);
+            }
+        }
+    }
+
     data
 }
 
@@ -379,12 +605,14 @@ fn create_line_vao(data: &[f32]) -> (GLuint, GLuint, GLsizei) {
         glGenBuffers(1, &mut vbo);
         glBindVertexArray(vao);
         glBindBuffer(GL_ARRAY_BUFFER, vbo);
-        glBufferData(
-            GL_ARRAY_BUFFER,
-            (data.len() * size_of::<f32>()) as GLsizeiptr,
-            data.as_ptr() as *const c_void,
-            GL_DYNAMIC_DRAW,
-        );
+        if !data.is_empty() {
+            glBufferData(
+                GL_ARRAY_BUFFER,
+                (data.len() * size_of::<f32>()) as GLsizeiptr,
+                data.as_ptr() as *const c_void,
+                GL_DYNAMIC_DRAW,
+            );
+        }
         let stride = (7 * size_of::<f32>()) as GLsizei;
         glEnableVertexAttribArray(0);
         glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, stride, ptr::null());
@@ -399,6 +627,27 @@ fn create_line_vao(data: &[f32]) -> (GLuint, GLuint, GLsizei) {
         );
         glBindVertexArray(0);
         (vao, vbo, (data.len() / 7) as GLsizei)
+    }
+}
+
+fn create_pos3_vao(data: &[f32]) -> (GLuint, GLuint, GLsizei) {
+    unsafe {
+        let mut vao = 0;
+        let mut vbo = 0;
+        glGenVertexArrays(1, &mut vao);
+        glGenBuffers(1, &mut vbo);
+        glBindVertexArray(vao);
+        glBindBuffer(GL_ARRAY_BUFFER, vbo);
+        glBufferData(
+            GL_ARRAY_BUFFER,
+            (data.len() * size_of::<f32>()) as GLsizeiptr,
+            data.as_ptr() as *const c_void,
+            GL_STATIC_DRAW,
+        );
+        glEnableVertexAttribArray(0);
+        glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, (3 * size_of::<f32>()) as GLsizei, ptr::null());
+        glBindVertexArray(0);
+        (vao, vbo, (data.len() / 3) as GLsizei)
     }
 }
 
@@ -448,11 +697,27 @@ impl Renderer {
         let mut bg_vao = 0;
         unsafe { glGenVertexArrays(1, &mut bg_vao) };
 
-        let grid_data = build_grid_data();
+        let grid_data = build_grid_data(UpAxis::YUp);
         let (grid_vao, grid_vbo, grid_count) = create_line_vao(&grid_data);
 
-        let gizmo_data = build_gizmo_data(None);
+        let gizmo_data = build_gizmo_data(ToolMode::Move, GizmoHandle::None);
         let (gizmo_vao, gizmo_vbo, gizmo_count) = create_line_vao(&gizmo_data);
+
+        let mut track_verts = Vec::new();
+        for i in 0..48 {
+            let a0 = (i as f32 / 48.0) * 2.0 * PI;
+            let a1 = ((i + 1) as f32 / 48.0) * 2.0 * PI;
+            track_verts.extend_from_slice(&[a0.cos(), a0.sin(), 0.0, a1.cos(), a1.sin(), 0.0]);
+        }
+        let (trackball_vao, trackball_vbo, trackball_count) = create_pos3_vao(&track_verts);
+
+        let glyph_data = build_glyph_data();
+        let (glyph_vao, glyph_vbo, _) = create_pos3_vao(&glyph_data);
+
+        let cursor_data = build_cursor_data();
+        let (cursor_vao, cursor_vbo, cursor_count) = create_line_vao(&cursor_data);
+
+        let (overlay_vao, overlay_vbo, overlay_count) = create_line_vao(&[]);
 
         let mut triad_data = Vec::new();
         push_line(&mut triad_data, Vec3::ZERO, Vec3::X, [0.95, 0.28, 0.30, 1.0]);
@@ -467,7 +732,7 @@ impl Renderer {
             glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
         }
 
-        log_info("OpenGL ES 3.0 Renderer initialized successfully");
+        log_info("OpenGL ES 3.0 Renderer v0.3.0 initialized successfully");
 
         Ok(Self {
             mesh_prog,
@@ -478,19 +743,28 @@ impl Renderer {
             grid_vao,
             grid_vbo,
             grid_count,
+            last_grid_up_axis: Some(UpAxis::YUp),
             gizmo_vao,
             gizmo_vbo,
             gizmo_count,
-            last_gizmo_highlight: Some(-1),
+            last_gizmo_key: Some((ToolMode::Move as i32, GizmoHandle::None as i32)),
+            trackball_vao,
+            trackball_vbo,
+            trackball_count,
+            glyph_vao,
+            glyph_vbo,
+            cursor_vao,
+            cursor_vbo,
+            cursor_count,
+            overlay_vao,
+            overlay_vbo,
+            overlay_count,
+            last_overlay_versions: (0, 0),
             triad_vao,
             triad_vbo,
             triad_count,
             gpu_meshes: HashMap::new(),
         })
-    }
-
-    pub fn invalidate_meshes(&mut self) {
-        self.gpu_meshes.clear();
     }
 
     fn upload_mesh(mesh: &Mesh) -> GpuMesh {
@@ -531,7 +805,6 @@ impl Renderer {
             glVertexAttribPointer(3, 3, GL_FLOAT, GL_FALSE, stride, (8 * size_of::<f32>()) as *const c_void);
             glBindVertexArray(0);
 
-            // Wireframe VAO sharing vertex buffer, with edge index buffer
             glGenVertexArrays(1, &mut wire_vao);
             glGenBuffers(1, &mut wire_ebo);
             glBindVertexArray(wire_vao);
@@ -561,10 +834,14 @@ impl Renderer {
     }
 
     fn sync_gpu_meshes(&mut self, engine: &Engine) {
-        let alive: std::collections::HashSet<u32> =
-            engine.scene.objects.iter().map(|o| o.id).collect();
-        self.gpu_meshes.retain(|id, gpu| {
-            if alive.contains(id) {
+        let alive: HashSet<usize> = engine
+            .scene
+            .objects
+            .iter()
+            .map(|o| Arc::as_ptr(&o.mesh) as usize)
+            .collect();
+        self.gpu_meshes.retain(|key, gpu| {
+            if alive.contains(key) {
                 true
             } else {
                 gpu.destroy();
@@ -572,18 +849,52 @@ impl Renderer {
             }
         });
         for obj in &engine.scene.objects {
+            let key = Arc::as_ptr(&obj.mesh) as usize;
             let needs_upload = self
                 .gpu_meshes
-                .get(&obj.id)
+                .get(&key)
                 .is_none_or(|g| g.revision != obj.mesh.revision);
             if needs_upload {
-                if let Some(old) = self.gpu_meshes.remove(&obj.id) {
+                if let Some(old) = self.gpu_meshes.remove(&key) {
                     old.destroy();
                 }
                 let gpu = Self::upload_mesh(&obj.mesh);
-                self.gpu_meshes.insert(obj.id, gpu);
+                self.gpu_meshes.insert(key, gpu);
             }
         }
+    }
+
+    unsafe fn draw_axis_glyphs(
+        &self,
+        vp: Mat4,
+        cam_right: Vec3,
+        cam_up: Vec3,
+        cam_fwd: Vec3,
+        positions: [Vec3; 3],
+        size: f32,
+    ) {
+        glUseProgram(self.outline_prog.id);
+        glUniform1f(self.outline_prog.u_thickness, 0.0);
+        glLineWidth(2.6);
+        glBindVertexArray(self.glyph_vao);
+        let specs = [
+            (0usize, 0i32, 4i32, [0.98, 0.30, 0.32, 1.0]),
+            (1usize, 4i32, 6i32, [0.38, 0.92, 0.32, 1.0]),
+            (2usize, 10i32, 6i32, [0.30, 0.58, 1.00, 1.0]),
+        ];
+        for (i, start, count, col) in specs {
+            let model = Mat4::from_basis(
+                positions[i],
+                cam_right * size,
+                cam_up * size,
+                -cam_fwd * size,
+            );
+            let mvp = vp * model;
+            glUniformMatrix4fv(self.outline_prog.u_mvp, 1, GL_FALSE, mvp.m.as_ptr());
+            glUniform4f(self.outline_prog.u_color, col[0], col[1], col[2], col[3]);
+            glDrawArrays(GL_LINES, start, count);
+        }
+        glBindVertexArray(0);
     }
 
     pub fn draw(&mut self, engine: &Engine) {
@@ -593,6 +904,9 @@ impl Renderer {
         let h = engine.camera.height.max(1.0) as GLsizei;
         let vp = engine.camera.view_proj();
         let eye = engine.camera.eye();
+        let cam_right = engine.camera.right();
+        let cam_up = engine.camera.up();
+        let cam_fwd = engine.camera.forward();
 
         let (light_dir, light_col, fill_col, bg_top, bg_bot) = match engine.light_preset {
             LightPreset::Studio => (
@@ -635,8 +949,20 @@ impl Renderer {
             glDepthMask(GL_TRUE);
             glEnable(GL_DEPTH_TEST);
 
-            // 2. Floor grid
+            // 2. Dynamic Y-Up / Z-Up floor grid (cached)
             if engine.show_grid {
+                if self.last_grid_up_axis != Some(engine.camera.up_axis) {
+                    let gdata = build_grid_data(engine.camera.up_axis);
+                    glBindBuffer(GL_ARRAY_BUFFER, self.grid_vbo);
+                    glBufferData(
+                        GL_ARRAY_BUFFER,
+                        (gdata.len() * size_of::<f32>()) as GLsizeiptr,
+                        gdata.as_ptr() as *const c_void,
+                        GL_DYNAMIC_DRAW,
+                    );
+                    self.grid_count = (gdata.len() / 7) as GLsizei;
+                    self.last_grid_up_axis = Some(engine.camera.up_axis);
+                }
                 glUseProgram(self.line_prog.id);
                 glUniformMatrix4fv(self.line_prog.u_mvp, 1, GL_FALSE, vp.m.as_ptr());
                 glUniform1f(self.line_prog.u_alpha, 1.0);
@@ -646,35 +972,41 @@ impl Renderer {
                 glBindVertexArray(0);
             }
 
-            // 3. Scene meshes
-            let sel_id = engine.scene.selected_id;
+            let active_id = engine.scene.active_id;
 
-            // 3a. Selection silhouette outline (Blender orange #FF8C1A)
-            if engine.shading != ShadingMode::Wireframe {
-                if let Some(sid) = sel_id {
-                    if let (Some(obj), Some(gpu)) = (engine.scene.find(sid), self.gpu_meshes.get(&sid)) {
-                        if obj.visible {
-                            let model = obj.transform.to_mat4();
-                            let mvp = vp * model;
-                            glEnable(GL_CULL_FACE);
-                            glCullFace(GL_FRONT);
-                            glUseProgram(self.outline_prog.id);
-                            glUniformMatrix4fv(self.outline_prog.u_mvp, 1, GL_FALSE, mvp.m.as_ptr());
-                            let avg_scale = ((obj.transform.scale.x.abs()
-                                + obj.transform.scale.y.abs()
-                                + obj.transform.scale.z.abs())
-                                / 3.0)
-                                .max(0.1);
-                            let thick = (engine.camera.distance * 0.0055 / avg_scale).clamp(0.012, 0.08);
-                            glUniform1f(self.outline_prog.u_thickness, thick);
-                            glUniform4f(self.outline_prog.u_color, 1.0, 0.55, 0.10, 0.95);
-                            glBindVertexArray(gpu.vao);
-                            glDrawElements(GL_TRIANGLES, gpu.index_count, GL_UNSIGNED_INT, ptr::null());
-                            glBindVertexArray(0);
-                            glDisable(GL_CULL_FACE);
-                        }
+            // 3a. Multi-selection silhouette outlines (active bright orange, secondary darker orange)
+            if engine.shading != ShadingMode::Wireframe && !engine.scene.selected_ids.is_empty() {
+                glEnable(GL_CULL_FACE);
+                glCullFace(GL_FRONT);
+                glUseProgram(self.outline_prog.id);
+                for &sid in &engine.scene.selected_ids {
+                    let Some(obj) = engine.scene.find(sid) else {
+                        continue;
+                    };
+                    if !engine.scene.is_object_effectively_visible(obj) {
+                        continue;
                     }
+                    let key = Arc::as_ptr(&obj.mesh) as usize;
+                    let Some(gpu) = self.gpu_meshes.get(&key) else {
+                        continue;
+                    };
+                    let model = engine.scene.world_matrix(obj.id);
+                    let mvp = vp * model;
+                    let (_, _, ws) = model.decompose_trs();
+                    let avg_scale = ((ws.x.abs() + ws.y.abs() + ws.z.abs()) / 3.0).max(0.1);
+                    let thick = (engine.camera.distance * 0.0055 / avg_scale).clamp(0.012, 0.08);
+                    glUniformMatrix4fv(self.outline_prog.u_mvp, 1, GL_FALSE, mvp.m.as_ptr());
+                    glUniform1f(self.outline_prog.u_thickness, thick);
+                    if Some(sid) == active_id {
+                        glUniform4f(self.outline_prog.u_color, 1.0, 0.55, 0.10, 0.96);
+                    } else {
+                        glUniform4f(self.outline_prog.u_color, 0.86, 0.30, 0.06, 0.90);
+                    }
+                    glBindVertexArray(gpu.vao);
+                    glDrawElements(GL_TRIANGLES, gpu.index_count, GL_UNSIGNED_INT, ptr::null());
                 }
+                glBindVertexArray(0);
+                glDisable(GL_CULL_FACE);
             }
 
             // 3b. Solid / Material / X-Ray fill pass
@@ -703,13 +1035,14 @@ impl Renderer {
                 glUniform1f(self.mesh_prog.u_alpha, if is_xray { 0.42 } else { 1.0 });
 
                 for obj in &engine.scene.objects {
-                    if !obj.visible {
+                    if !engine.scene.is_object_effectively_visible(obj) {
                         continue;
                     }
-                    let Some(gpu) = self.gpu_meshes.get(&obj.id) else {
+                    let key = Arc::as_ptr(&obj.mesh) as usize;
+                    let Some(gpu) = self.gpu_meshes.get(&key) else {
                         continue;
                     };
-                    let model = obj.transform.to_mat4();
+                    let model = engine.scene.world_matrix(obj.id);
                     let mvp = vp * model;
                     let nmat = model.normal_mat3();
                     glUniformMatrix4fv(self.mesh_prog.u_mvp, 1, GL_FALSE, mvp.m.as_ptr());
@@ -723,12 +1056,12 @@ impl Renderer {
                     );
                     glUniform1f(self.mesh_prog.u_metallic, obj.material.metallic);
                     glUniform1f(self.mesh_prog.u_roughness, obj.material.roughness);
-                    glUniform1i(self.mesh_prog.u_selected, if Some(obj.id) == sel_id { 1 } else { 0 });
+                    glUniform1i(self.mesh_prog.u_selected, if engine.scene.is_selected(obj.id) { 1 } else { 0 });
 
                     glBindVertexArray(gpu.vao);
                     glDrawElements(GL_TRIANGLES, gpu.index_count, GL_UNSIGNED_INT, ptr::null());
-                    glBindVertexArray(0);
                 }
+                glBindVertexArray(0);
 
                 if is_xray {
                     glDepthMask(GL_TRUE);
@@ -737,45 +1070,89 @@ impl Renderer {
                 }
             }
 
-            // 3c. Wireframe overlay (for Wireframe & X-Ray modes)
+            // 3c. Wireframe overlay
             if engine.shading == ShadingMode::Wireframe || engine.shading == ShadingMode::XRay {
                 glUseProgram(self.outline_prog.id);
                 glUniform1f(self.outline_prog.u_thickness, 0.0);
                 glLineWidth(1.5);
                 for obj in &engine.scene.objects {
-                    if !obj.visible {
+                    if !engine.scene.is_object_effectively_visible(obj) {
                         continue;
                     }
-                    let Some(gpu) = self.gpu_meshes.get(&obj.id) else {
+                    let key = Arc::as_ptr(&obj.mesh) as usize;
+                    let Some(gpu) = self.gpu_meshes.get(&key) else {
                         continue;
                     };
-                    let model = obj.transform.to_mat4();
+                    let model = engine.scene.world_matrix(obj.id);
                     let mvp = vp * model;
                     glUniformMatrix4fv(self.outline_prog.u_mvp, 1, GL_FALSE, mvp.m.as_ptr());
-                    if Some(obj.id) == sel_id {
-                        glUniform4f(self.outline_prog.u_color, 1.0, 0.56, 0.12, 0.96);
+                    if Some(obj.id) == active_id {
+                        glUniform4f(self.outline_prog.u_color, 1.0, 0.58, 0.14, 0.96);
+                    } else if engine.scene.is_selected(obj.id) {
+                        glUniform4f(self.outline_prog.u_color, 0.88, 0.34, 0.08, 0.90);
                     } else {
                         glUniform4f(self.outline_prog.u_color, 0.72, 0.76, 0.82, 0.65);
                     }
                     glBindVertexArray(gpu.wire_vao);
                     glDrawElements(GL_LINES, gpu.wire_count, GL_UNSIGNED_INT, ptr::null());
-                    glBindVertexArray(0);
                 }
+                glBindVertexArray(0);
             }
 
-            // 4. 3D Transform Gizmo (rendered over selected object without depth occlusion)
-            if engine.tool != ToolMode::Select {
-                if let Some(obj) = engine.scene.selected() {
-                    let highlight = engine.active_drag_axis().or_else(|| {
-                        if engine.axis != AxisConstraint::All {
-                            Some(engine.axis)
-                        } else {
-                            None
-                        }
-                    });
-                    let h_key = highlight.map(|a| a as i32);
-                    if self.last_gizmo_highlight != h_key {
-                        let gdata = build_gizmo_data(highlight);
+            // 3d. Overlays: Parent relationship dashed lines + Measure ruler & angle arc
+            let ov_key = (engine.overlay_version, engine.state_version);
+            if self.last_overlay_versions != ov_key {
+                let odata = build_overlay_data(engine);
+                glBindBuffer(GL_ARRAY_BUFFER, self.overlay_vbo);
+                if !odata.is_empty() {
+                    glBufferData(
+                        GL_ARRAY_BUFFER,
+                        (odata.len() * size_of::<f32>()) as GLsizeiptr,
+                        odata.as_ptr() as *const c_void,
+                        GL_DYNAMIC_DRAW,
+                    );
+                }
+                self.overlay_count = (odata.len() / 7) as GLsizei;
+                self.last_overlay_versions = ov_key;
+            }
+            if self.overlay_count > 0 {
+                glDisable(GL_DEPTH_TEST);
+                glUseProgram(self.line_prog.id);
+                glUniformMatrix4fv(self.line_prog.u_mvp, 1, GL_FALSE, vp.m.as_ptr());
+                glUniform1f(self.line_prog.u_alpha, 0.95);
+                glLineWidth(2.4);
+                glBindVertexArray(self.overlay_vao);
+                glDrawArrays(GL_LINES, 0, self.overlay_count);
+                glBindVertexArray(0);
+                glEnable(GL_DEPTH_TEST);
+            }
+
+            // 3e. 3D Cursor billboard
+            let cursor_scale = ((eye - engine.cursor_pos).length() * 0.042).clamp(0.18, 2.5);
+            let cmodel = Mat4::from_basis(
+                engine.cursor_pos,
+                cam_right * cursor_scale,
+                cam_up * cursor_scale,
+                -cam_fwd * cursor_scale,
+            );
+            let cmvp = vp * cmodel;
+            glDisable(GL_DEPTH_TEST);
+            glUseProgram(self.line_prog.id);
+            glUniformMatrix4fv(self.line_prog.u_mvp, 1, GL_FALSE, cmvp.m.as_ptr());
+            glUniform1f(self.line_prog.u_alpha, 0.95);
+            glLineWidth(2.6);
+            glBindVertexArray(self.cursor_vao);
+            glDrawArrays(GL_LINES, 0, self.cursor_count);
+            glBindVertexArray(0);
+            glEnable(GL_DEPTH_TEST);
+
+            // 4. Specialized 3D Transform Gizmo (Move / Rotate / Scale) + X/Y/Z labels
+            if matches!(engine.tool, ToolMode::Move | ToolMode::Rotate | ToolMode::Scale) {
+                if let Some(origin) = engine.active_world_pos() {
+                    let highlight = engine.active_drag_handle();
+                    let gkey = (engine.tool as i32, highlight as i32);
+                    if self.last_gizmo_key != Some(gkey) {
+                        let gdata = build_gizmo_data(engine.tool, highlight);
                         glBindBuffer(GL_ARRAY_BUFFER, self.gizmo_vbo);
                         glBufferData(
                             GL_ARRAY_BUFFER,
@@ -784,48 +1161,89 @@ impl Renderer {
                             GL_DYNAMIC_DRAW,
                         );
                         self.gizmo_count = (gdata.len() / 7) as GLsizei;
-                        self.last_gizmo_highlight = h_key;
+                        self.last_gizmo_key = Some(gkey);
                     }
 
                     let len = engine.gizmo_length();
-                    let gmodel =
-                        Mat4::from_translation(obj.transform.position) * Mat4::from_scale(Vec3::new(len, len, len));
+                    let basis = engine.gizmo_basis();
+                    let gmodel = Mat4::from_basis(
+                        origin,
+                        basis[0] * len,
+                        basis[1] * len,
+                        basis[2] * len,
+                    );
                     let gmvp = vp * gmodel;
 
                     glDisable(GL_DEPTH_TEST);
                     glUseProgram(self.line_prog.id);
                     glUniformMatrix4fv(self.line_prog.u_mvp, 1, GL_FALSE, gmvp.m.as_ptr());
-                    glUniform1f(self.line_prog.u_alpha, 0.95);
-                    glLineWidth(3.5);
+                    glUniform1f(self.line_prog.u_alpha, 0.96);
+                    glLineWidth(3.2);
                     glBindVertexArray(self.gizmo_vao);
                     glDrawArrays(GL_LINES, 0, self.gizmo_count);
                     glBindVertexArray(0);
+
+                    // Outer camera-facing trackball ring in Rotate mode
+                    if engine.tool == ToolMode::Rotate {
+                        let tr = len * 1.14;
+                        let tmodel = Mat4::from_basis(origin, cam_right * tr, cam_up * tr, -cam_fwd * tr);
+                        let tmvp = vp * tmodel;
+                        glUseProgram(self.outline_prog.id);
+                        glUniformMatrix4fv(self.outline_prog.u_mvp, 1, GL_FALSE, tmvp.m.as_ptr());
+                        glUniform1f(self.outline_prog.u_thickness, 0.0);
+                        if highlight == GizmoHandle::Trackball {
+                            glUniform4f(self.outline_prog.u_color, 1.0, 0.92, 0.30, 0.95);
+                        } else {
+                            glUniform4f(self.outline_prog.u_color, 0.85, 0.87, 0.92, 0.62);
+                        }
+                        glLineWidth(2.4);
+                        glBindVertexArray(self.trackball_vao);
+                        glDrawArrays(GL_LINES, 0, self.trackball_count);
+                        glBindVertexArray(0);
+                    }
+
+                    // Billboarded vector X/Y/Z labels at gizmo tips
+                    let tip_off = len * if engine.tool == ToolMode::Rotate { 1.14 } else { 1.16 };
+                    let label_pos = [
+                        origin + basis[0] * tip_off,
+                        origin + basis[1] * tip_off,
+                        origin + basis[2] * tip_off,
+                    ];
+                    self.draw_axis_glyphs(vp, cam_right, cam_up, cam_fwd, label_pos, len * 0.14);
                     glEnable(GL_DEPTH_TEST);
                 }
             }
 
-            // 5. Corner Axis Orientation Triad
-            let triad_size = ((w.min(h) as f32) * 0.14).clamp(90.0, 180.0) as GLsizei;
+            // 5. Corner Axis Orientation Triad + X/Y/Z labels
+            let triad_size = ((w.min(h) as f32) * 0.14).clamp(96.0, 184.0) as GLsizei;
             let pad = 28 as GLsizei;
             glViewport(w - triad_size - pad, h - triad_size - (pad * 4), triad_size, triad_size);
             let mut view_rot = engine.camera.view_matrix();
             view_rot.m[12] = 0.0;
             view_rot.m[13] = 0.0;
             view_rot.m[14] = 0.0;
-            let triad_proj = Mat4::ortho(-1.35, 1.35, -1.35, 1.35, -4.0, 4.0);
+            let triad_proj = Mat4::ortho(-1.45, 1.45, -1.45, 1.45, -4.0, 4.0);
             let tmvp = triad_proj * view_rot;
 
             glDisable(GL_DEPTH_TEST);
             glUseProgram(self.line_prog.id);
             glUniformMatrix4fv(self.line_prog.u_mvp, 1, GL_FALSE, tmvp.m.as_ptr());
-            glUniform1f(self.line_prog.u_alpha, 0.92);
+            glUniform1f(self.line_prog.u_alpha, 0.94);
             glLineWidth(3.0);
             glBindVertexArray(self.triad_vao);
             glDrawArrays(GL_LINES, 0, self.triad_count);
             glBindVertexArray(0);
+
+            self.draw_axis_glyphs(
+                tmvp,
+                cam_right,
+                cam_up,
+                cam_fwd,
+                [Vec3::X * 1.18, Vec3::Y * 1.18, Vec3::Z * 1.18],
+                0.24,
+            );
             glEnable(GL_DEPTH_TEST);
 
-            // Restore full viewport
             glViewport(0, 0, w, h);
         }
     }
@@ -844,9 +1262,17 @@ impl Drop for Renderer {
             glDeleteVertexArrays(1, &self.bg_vao);
             glDeleteVertexArrays(1, &self.grid_vao);
             glDeleteVertexArrays(1, &self.gizmo_vao);
+            glDeleteVertexArrays(1, &self.trackball_vao);
+            glDeleteVertexArrays(1, &self.glyph_vao);
+            glDeleteVertexArrays(1, &self.cursor_vao);
+            glDeleteVertexArrays(1, &self.overlay_vao);
             glDeleteVertexArrays(1, &self.triad_vao);
             glDeleteBuffers(1, &self.grid_vbo);
             glDeleteBuffers(1, &self.gizmo_vbo);
+            glDeleteBuffers(1, &self.trackball_vbo);
+            glDeleteBuffers(1, &self.glyph_vbo);
+            glDeleteBuffers(1, &self.cursor_vbo);
+            glDeleteBuffers(1, &self.overlay_vbo);
             glDeleteBuffers(1, &self.triad_vbo);
         }
     }

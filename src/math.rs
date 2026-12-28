@@ -369,6 +369,43 @@ impl Quat {
             ],
         }
     }
+
+    /// Numerically stable conversion from orthonormal 3x3 column basis to unit quaternion (Shepperd's method).
+    pub fn from_mat3_cols(c0: Vec3, c1: Vec3, c2: Vec3) -> Self {
+        let m00 = c0.x;
+        let m10 = c0.y;
+        let m20 = c0.z;
+        let m01 = c1.x;
+        let m11 = c1.y;
+        let m21 = c1.z;
+        let m02 = c2.x;
+        let m12 = c2.y;
+        let m22 = c2.z;
+
+        let trace = m00 + m11 + m22;
+        if trace > 0.0 {
+            let s = (trace + 1.0).sqrt() * 2.0;
+            Self::new((m21 - m12) / s, (m02 - m20) / s, (m10 - m01) / s, 0.25 * s).normalized()
+        } else if m00 > m11 && m00 > m22 {
+            let s = (1.0 + m00 - m11 - m22).max(0.0).sqrt() * 2.0;
+            if s < EPS {
+                return Self::IDENTITY;
+            }
+            Self::new(0.25 * s, (m01 + m10) / s, (m02 + m20) / s, (m21 - m12) / s).normalized()
+        } else if m11 > m22 {
+            let s = (1.0 + m11 - m00 - m22).max(0.0).sqrt() * 2.0;
+            if s < EPS {
+                return Self::IDENTITY;
+            }
+            Self::new((m01 + m10) / s, 0.25 * s, (m12 + m21) / s, (m02 - m20) / s).normalized()
+        } else {
+            let s = (1.0 + m22 - m00 - m11).max(0.0).sqrt() * 2.0;
+            if s < EPS {
+                return Self::IDENTITY;
+            }
+            Self::new((m02 + m20) / s, (m12 + m21) / s, 0.25 * s, (m10 - m01) / s).normalized()
+        }
+    }
 }
 
 impl Mul for Quat {
@@ -440,6 +477,48 @@ impl Mat4 {
         out.m[13] = t.y;
         out.m[14] = t.z;
         out
+    }
+
+    pub fn from_basis(origin: Vec3, x: Vec3, y: Vec3, z: Vec3) -> Self {
+        Self {
+            m: [
+                x.x, x.y, x.z, 0.0, y.x, y.y, y.z, 0.0, z.x, z.y, z.z, 0.0, origin.x, origin.y,
+                origin.z, 1.0,
+            ],
+        }
+    }
+
+    /// Determinant of the upper-left 3x3 linear transform block.
+    pub fn determinant3(self) -> f32 {
+        let c0 = Vec3::new(self.m[0], self.m[1], self.m[2]);
+        let c1 = Vec3::new(self.m[4], self.m[5], self.m[6]);
+        let c2 = Vec3::new(self.m[8], self.m[9], self.m[10]);
+        c0.dot(c1.cross(c2))
+    }
+
+    /// Decomposes an affine matrix into (translation, rotation_quat, scale).
+    /// Handles negative-determinant (mirrored) transforms by flipping scale.x.
+    pub fn decompose_trs(self) -> (Vec3, Quat, Vec3) {
+        let m = &self.m;
+        let t = Vec3::new(m[12], m[13], m[14]);
+        let c0 = Vec3::new(m[0], m[1], m[2]);
+        let c1 = Vec3::new(m[4], m[5], m[6]);
+        let c2 = Vec3::new(m[8], m[9], m[10]);
+
+        let mut sx = c0.length();
+        let sy = c1.length();
+        let sz = c2.length();
+
+        let det = c0.dot(c1.cross(c2));
+        if det < 0.0 {
+            sx = -sx;
+        }
+
+        let r0 = if sx.abs() > EPS { c0 / sx } else { Vec3::X };
+        let r1 = if sy > EPS { c1 / sy } else { Vec3::Y };
+        let r2 = if sz > EPS { c2 / sz } else { Vec3::Z };
+
+        (t, Quat::from_mat3_cols(r0, r1, r2), Vec3::new(sx, sy, sz))
     }
 
     pub fn perspective(fovy_rad: f32, aspect: f32, near: f32, far: f32) -> Self {

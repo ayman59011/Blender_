@@ -1,4 +1,26 @@
-use crate::math::{Aabb, Mat4, Ray, Vec3, Vec4, PI};
+use crate::math::{Aabb, Mat4, Ray, Vec3, Vec4, EPS, PI};
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum UpAxis {
+    YUp = 0,
+    ZUp = 1,
+}
+
+impl UpAxis {
+    pub fn from_i32(v: i32) -> Self {
+        match v {
+            1 => Self::ZUp,
+            _ => Self::YUp,
+        }
+    }
+
+    pub fn world_up(self) -> Vec3 {
+        match self {
+            Self::YUp => Vec3::Y,
+            Self::ZUp => Vec3::Z,
+        }
+    }
+}
 
 pub struct OrbitCamera {
     pub target: Vec3,
@@ -9,6 +31,7 @@ pub struct OrbitCamera {
     pub distance: f32,
     pub fovy_deg: f32,
     pub ortho: bool,
+    pub up_axis: UpAxis,
     pub near: f32,
     pub far: f32,
     pub width: f32,
@@ -24,6 +47,7 @@ impl Default for OrbitCamera {
             distance: 6.2,
             fovy_deg: 46.0,
             ortho: false,
+            up_axis: UpAxis::YUp,
             near: 0.05,
             far: 400.0,
             width: 1080.0,
@@ -33,22 +57,54 @@ impl Default for OrbitCamera {
 }
 
 impl OrbitCamera {
+    #[inline]
+    pub fn world_up(&self) -> Vec3 {
+        self.up_axis.world_up()
+    }
+
     pub fn eye(&self) -> Vec3 {
         let (sp, cp) = self.pitch.sin_cos();
         let (sy, cy) = self.yaw.sin_cos();
-        self.target + Vec3::new(cp * sy * self.distance, sp * self.distance, cp * cy * self.distance)
+        match self.up_axis {
+            UpAxis::YUp => {
+                self.target
+                    + Vec3::new(cp * sy * self.distance, sp * self.distance, cp * cy * self.distance)
+            }
+            UpAxis::ZUp => {
+                // Blender Desktop convention: Front is -Y looking toward +Y, Right is +X, Top is +Z
+                self.target
+                    + Vec3::new(
+                        cp * sy * self.distance,
+                        -cp * cy * self.distance,
+                        sp * self.distance,
+                    )
+            }
+        }
     }
 
     pub fn forward(&self) -> Vec3 {
-        (self.target - self.eye()).normalized_or(Vec3::new(0.0, 0.0, -1.0))
+        let fallback = match self.up_axis {
+            UpAxis::YUp => Vec3::new(0.0, 0.0, -1.0),
+            UpAxis::ZUp => Vec3::new(0.0, 1.0, 0.0),
+        };
+        (self.target - self.eye()).normalized_or(fallback)
     }
 
     pub fn right(&self) -> Vec3 {
-        self.forward().cross(Vec3::Y).normalized_or(Vec3::X)
+        let cross = self.forward().cross(self.world_up());
+        if cross.length() > EPS {
+            cross.normalized()
+        } else {
+            let (sy, cy) = self.yaw.sin_cos();
+            match self.up_axis {
+                UpAxis::YUp => Vec3::new(cy, 0.0, -sy),
+                UpAxis::ZUp => Vec3::new(cy, sy, 0.0),
+            }
+        }
     }
 
     pub fn up(&self) -> Vec3 {
-        self.right().cross(self.forward()).normalized_or(Vec3::Y)
+        self.right().cross(self.forward()).normalized_or(self.world_up())
     }
 
     pub fn aspect(&self) -> f32 {
@@ -58,10 +114,18 @@ impl OrbitCamera {
     pub fn view_matrix(&self) -> Mat4 {
         let up = if self.pitch.abs() > PI * 0.495 {
             let (sy, cy) = self.yaw.sin_cos();
-            let sign = if self.pitch > 0.0 { -1.0 } else { 1.0 };
-            Vec3::new(sy * sign, 0.0, cy * sign)
+            match self.up_axis {
+                UpAxis::YUp => {
+                    let sign = if self.pitch > 0.0 { -1.0 } else { 1.0 };
+                    Vec3::new(sy * sign, 0.0, cy * sign)
+                }
+                UpAxis::ZUp => {
+                    let sign = if self.pitch > 0.0 { 1.0 } else { -1.0 };
+                    Vec3::new(-sy * sign, cy * sign, 0.0)
+                }
+            }
         } else {
-            Vec3::Y
+            self.world_up()
         };
         Mat4::look_at(self.eye(), self.target, up)
     }
@@ -105,17 +169,17 @@ impl OrbitCamera {
     pub fn set_preset(&mut self, preset: i32) {
         match preset {
             0 => {
-                // Front (+Z looking -Z)
+                // Front
                 self.yaw = 0.0;
                 self.pitch = 0.0;
             }
             1 => {
-                // Right (+X looking -X)
+                // Right
                 self.yaw = PI * 0.5;
                 self.pitch = 0.0;
             }
             2 => {
-                // Top (+Y looking down)
+                // Top
                 self.yaw = 0.0;
                 self.pitch = PI * 0.497;
             }
@@ -139,7 +203,10 @@ impl OrbitCamera {
 
     pub fn frame_bounds(&mut self, bounds: Aabb) {
         if !bounds.is_valid() {
-            self.target = Vec3::new(0.0, 0.9, 0.0);
+            self.target = match self.up_axis {
+                UpAxis::YUp => Vec3::new(0.0, 0.9, 0.0),
+                UpAxis::ZUp => Vec3::new(0.0, 0.0, 0.9),
+            };
             self.distance = 6.2;
             return;
         }
