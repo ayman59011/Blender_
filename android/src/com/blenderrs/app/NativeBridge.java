@@ -82,6 +82,20 @@ public final class NativeBridge {
     public static native String addText3d(String text, float size, float depth, float bevel);
     public static native String spinLathe(int segments, float angleDeg);
 
+    public static native String addModifier(int kind);
+    public static native String modifierAction(int modId, int action);
+    public static native String updateModifier(int modId, float p1, float p2, int count, int subMode, int flags);
+
+    public static native void setSculptBrush(int brush);
+    public static native void setSculptSettings(
+            float radius, float strength, boolean invert,
+            boolean symX, boolean symY, boolean symZ,
+            int radial, boolean dyntopo, boolean usePressure, boolean palmReject
+    );
+    public static native boolean onSculptTouch(int phase, float x, float y, float pressure, float tilt, boolean invert);
+    public static native String sculptMaskAction(int action);
+    public static native String sculptVoxelRemesh(int resolution);
+
     public static native void undo();
     public static native void redo();
     public static native void onTrimMemory(int level);

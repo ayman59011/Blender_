@@ -51,6 +51,7 @@ struct MeshProgram {
     u_light_color: GLint,
     u_fill_color: GLint,
     u_selected: GLint,
+    u_view_rot: GLint,
 }
 
 struct LineProgram {
@@ -227,11 +228,12 @@ uniform vec3 uBaseColor;
 uniform float uMetallic;
 uniform float uRoughness;
 uniform float uAlpha;
-uniform int uMode; // 0 = Solid studio, 1 = Material PBR-lite, 2 = X-Ray
+uniform int uMode; // 0 = Solid studio, 1 = Material PBR-lite, 2 = X-Ray, 3 = MatCapClay, 4 = MatCapChrome
 uniform vec3 uLightDir;
 uniform vec3 uLightColor;
 uniform vec3 uFillColor;
 uniform int uSelected;
+uniform mat3 uViewRot;
 
 out vec4 fragColor;
 
@@ -270,6 +272,32 @@ void main() {
               + fresnel * specPow * uLightColor * 1.2
               + spec2
               + rim * mix(vec3(0.08), uBaseColor, uMetallic) * 0.35;
+    } else if (uMode == 3) {
+        // MatCap Terracotta Sculpting Clay (analytical view-space normal)
+        vec3 vn = normalize(uViewRot * N);
+        vec2 mc = vn.xy * 0.5 + 0.5;
+        float dome = clamp(dot(vn, normalize(vec3(-0.32, 0.48, 0.82))), 0.0, 1.0);
+        float back = clamp(dot(vn, normalize(vec3(0.55, -0.35, 0.55))), 0.0, 1.0);
+        float spec = pow(clamp(dot(vn, normalize(vec3(-0.22, 0.45, 0.86))), 0.0, 1.0), 18.0);
+        vec3 clayDark = vec3(0.28, 0.11, 0.08);
+        vec3 clayMid = vec3(0.68, 0.31, 0.22);
+        vec3 clayLit = vec3(0.95, 0.68, 0.56);
+        color = mix(clayDark, clayMid, smoothstep(0.0, 0.75, dome))
+              + clayLit * pow(dome, 2.2) * 0.38
+              + vec3(0.22, 0.15, 0.14) * back * 0.5
+              + vec3(1.0, 0.90, 0.82) * spec * 0.22
+              + vec3(0.25, 0.18, 0.16) * (1.0 - smoothstep(0.0, 0.85, length(mc - 0.5) * 2.0)) * 0.12;
+    } else if (uMode == 4) {
+        // MatCap Reflective Silver / Chrome (surface curvature inspection)
+        vec3 vn = normalize(uViewRot * N);
+        float band = sin(vn.y * 5.2 + vn.x * 1.4) * 0.5 + 0.5;
+        float fres = pow(1.0 - max(vn.z, 0.0), 2.4);
+        float key = pow(clamp(dot(vn, normalize(vec3(-0.35, 0.60, 0.72))), 0.0, 1.0), 42.0);
+        float key2 = pow(clamp(dot(vn, normalize(vec3(0.60, 0.15, 0.78))), 0.0, 1.0), 16.0);
+        vec3 sky = mix(vec3(0.16, 0.18, 0.22), vec3(0.84, 0.88, 0.95), smoothstep(-0.3, 0.65, vn.y));
+        color = mix(sky, vec3(0.98, 0.99, 1.0), band * 0.22)
+              + vec3(1.0) * (key * 0.95 + key2 * 0.45)
+              + vec3(0.65, 0.76, 0.92) * fres * 0.42;
     } else {
         float f = pow(1.0 - ndv, 1.5);
         color = uBaseColor * (0.45 + 0.55 * ndl) + vec3(0.22, 0.28, 0.38) * f;
@@ -771,6 +799,7 @@ impl Renderer {
             u_light_color: uniform_loc(mesh_id, "uLightColor"),
             u_fill_color: uniform_loc(mesh_id, "uFillColor"),
             u_selected: uniform_loc(mesh_id, "uSelected"),
+            u_view_rot: uniform_loc(mesh_id, "uViewRot"),
         };
 
         let line_prog = LineProgram {
@@ -832,7 +861,7 @@ impl Renderer {
             glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
         }
 
-        log_info("OpenGL ES 3.0 Renderer v0.5.0 initialized successfully");
+        log_info("OpenGL ES 3.0 Renderer v0.7.0 initialized successfully");
 
         Ok(Self {
             mesh_prog,
@@ -1136,20 +1165,34 @@ impl Renderer {
                     ShadingMode::Solid => 0,
                     ShadingMode::Material => 1,
                     ShadingMode::XRay => 2,
+                    ShadingMode::MatCapClay => 3,
+                    ShadingMode::MatCapChrome => 4,
                     ShadingMode::Wireframe => 0,
                 };
                 glUniform1i(self.mesh_prog.u_mode, shader_mode);
                 glUniform1f(self.mesh_prog.u_alpha, if is_xray { 0.42 } else { 1.0 });
 
+                let vm = engine.camera.view_matrix();
+                let view_rot3 = [
+                    vm.m[0], vm.m[1], vm.m[2],
+                    vm.m[4], vm.m[5], vm.m[6],
+                    vm.m[8], vm.m[9], vm.m[10],
+                ];
+                glUniformMatrix3fv(self.mesh_prog.u_view_rot, 1, GL_FALSE, view_rot3.as_ptr());
+
                 for obj in &engine.scene.objects {
                     if !engine.scene.is_object_effectively_visible(obj) {
+                        continue;
+                    }
+                    let model = engine.scene.world_matrix(obj.id);
+                    let wbounds = obj.mesh.world_bounds(model);
+                    if !crate::bvh::frustum_intersects_aabb(vp, wbounds) {
                         continue;
                     }
                     let key = Arc::as_ptr(&obj.mesh) as usize;
                     let Some(gpu) = self.gpu_meshes.get(&key) else {
                         continue;
                     };
-                    let model = engine.scene.world_matrix(obj.id);
                     let mvp = vp * model;
                     let nmat = model.normal_mat3();
                     glUniformMatrix4fv(self.mesh_prog.u_mvp, 1, GL_FALSE, mvp.m.as_ptr());
@@ -1333,8 +1376,39 @@ impl Renderer {
             glBindVertexArray(0);
             glEnable(GL_DEPTH_TEST);
 
+            // 3f. Sculpt Mode live brush ring at BVH hit point
+            if engine.mode == InteractionMode::Sculpt {
+                if let Some(hit) = engine.sculpt_session.hover_hit_world {
+                    let r = engine.sculpt_cfg.radius;
+                    let n = engine.sculpt_session.hover_normal_world.unwrap_or(-cam_fwd).normalized_or(-cam_fwd);
+                    let ref_v = if n.y.abs() < 0.9 { Vec3::Y } else { Vec3::X };
+                    let u = n.cross(ref_v).normalized_or(cam_right);
+                    let v = n.cross(u).normalized_or(cam_up);
+                    let smodel = Mat4::from_basis(hit + n * 0.004, u * r, v * r, n * r);
+                    let smvp = vp * smodel;
+                    glDisable(GL_DEPTH_TEST);
+                    glUseProgram(self.outline_prog.id);
+                    glUniformMatrix4fv(self.outline_prog.u_mvp, 1, GL_FALSE, smvp.m.as_ptr());
+                    glUniform1f(self.outline_prog.u_thickness, 0.0);
+                    if engine.sculpt_cfg.invert {
+                        glUniform4f(self.outline_prog.u_color, 0.96, 0.28, 0.28, 0.92);
+                    } else if engine.sculpt_cfg.brush == crate::sculpt::SculptBrush::Mask {
+                        glUniform4f(self.outline_prog.u_color, 0.16, 0.18, 0.22, 0.92);
+                    } else {
+                        glUniform4f(self.outline_prog.u_color, 0.22, 0.92, 0.98, 0.92);
+                    }
+                    glLineWidth(2.6);
+                    glBindVertexArray(self.trackball_vao);
+                    glDrawArrays(GL_LINES, 0, self.trackball_count);
+                    glBindVertexArray(0);
+                    glEnable(GL_DEPTH_TEST);
+                }
+            }
+
             // 4. Specialized 3D Transform Gizmo (Move / Rotate / Scale) + X/Y/Z labels
-            if matches!(engine.tool, ToolMode::Move | ToolMode::Rotate | ToolMode::Scale) {
+            if engine.mode != InteractionMode::Sculpt
+                && matches!(engine.tool, ToolMode::Move | ToolMode::Rotate | ToolMode::Scale)
+            {
                 if let Some(origin) = engine.active_world_pos() {
                     let highlight = engine.active_drag_handle();
                     let gkey = (engine.tool as i32, highlight as i32);

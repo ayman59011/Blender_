@@ -209,4 +209,55 @@ public final class Strings {
     }
     public static String text3dHint() { return t("ASCII A-Z 0-9 -+!_/", "أحرف لاتينية A-Z 0-9"); }
     public static String apply() { return t("Apply", "تطبيق"); }
+
+    // --- Phase 5 (v0.6) & Phase 6 (v0.7) ---
+    public static String modeSculpt() { return t("SCL", "نحت"); }
+    public static String shadeClay() { return t("Clay", "طين"); }
+    public static String shadeChrome() { return t("Chrome", "كروم"); }
+    public static String secModifiers() { return t("MODIFIER STACK", "مكدس المُعدّلات"); }
+    public static String applyAllMods() { return t("Apply All Mods", "تطبيق كل المُعدّلات"); }
+    public static String[] modNames() {
+        return arabic
+                ? new String[]{
+                    "مرآة", "تنعيم سطحي", "سماكة",
+                    "مصفوفة", "شطف", "تقليص QEM",
+                    "إزاحة", "تشويه", "إعادة شبكة",
+                    "تثليث", "عمودية موزونة"
+                }
+                : new String[]{
+                    "Mirror", "Subsurf", "Solidify",
+                    "Array", "Bevel", "Decimate",
+                    "Displace", "Deform", "Remesh",
+                    "Triangulate", "W.Normal"
+                };
+    }
+
+    public static String secSculpt() { return t("SCULPT MODE (BVH)", "وضع النحت (BVH)"); }
+    public static String[] brushNames() {
+        return arabic
+                ? new String[]{
+                    "رسم", "شرائح طين", "سحب",
+                    "خطاف", "تنعيم", "نفخ",
+                    "قرص", "تسطيح", "ثلم",
+                    "كشط", "قناع", "مجموعة"
+                }
+                : new String[]{
+                    "Draw", "Clay", "Grab",
+                    "Snake", "Smooth", "Inflate",
+                    "Pinch", "Flatten", "Crease",
+                    "Scrape", "Mask", "FaceSet"
+                };
+    }
+    public static String brushRadius() { return t("Radius", "نصف القطر"); }
+    public static String brushStrength() { return t("Strength", "القوة"); }
+    public static String sculptInvert() { return t("Invert (-)", "عكس (-)"); }
+    public static String sculptDyntopo() { return t("Dyntopo", "دينتوبو"); }
+    public static String sculptPressure() { return t("Stylus Pressure", "ضغط القلم"); }
+    public static String sculptPalm() { return t("Palm Reject", "رفض راحة اليد"); }
+    public static String voxelRemesh() { return t("Voxel Remesh", "إعادة تشكيل فوكسل"); }
+    public static String[] maskActions() {
+        return arabic
+                ? new String[]{"مسح قناع", "عكس قناع", "تنعيم قناع", "مجموعة +"}
+                : new String[]{"Clr Mask", "Inv Mask", "Sm Mask", "Set +"};
+    }
 }

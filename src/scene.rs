@@ -65,12 +65,17 @@ pub const COLLECTION_PALETTE: [[f32; 3]; 6] = [
 ];
 
 use crate::curves_gen::CurveData;
+use crate::modifiers::Modifier;
 
 #[derive(Clone, Debug)]
 pub struct SceneObject {
     pub id: u32,
     pub name: String,
+    /// Evaluated (renderable) mesh.
     pub mesh: Arc<Mesh>,
+    /// Original base mesh when one or more non-destructive modifiers are attached.
+    pub base_mesh: Option<Arc<Mesh>>,
+    pub modifiers: Vec<Modifier>,
     pub transform: Transform,
     pub material: Material,
     pub visible: bool,
@@ -90,18 +95,44 @@ impl SceneObject {
     pub fn mesh_mut(&mut self) -> &mut Mesh {
         Arc::make_mut(&mut self.mesh)
     }
+
+    /// Returns the source mesh used for modifier stack evaluation.
+    pub fn source_mesh(&self) -> &Arc<Mesh> {
+        self.base_mesh.as_ref().unwrap_or(&self.mesh)
+    }
+
+    /// Re-evaluates the non-destructive modifier stack into `self.mesh` while keeping `base_mesh` intact.
+    pub fn reevaluate_modifiers(&mut self) {
+        if self.modifiers.is_empty() {
+            if let Some(bm) = self.base_mesh.take() {
+                let mut m = (*bm).clone();
+                m.revision = self.mesh.revision.wrapping_add(1).max(1);
+                self.mesh = Arc::new(m);
+            }
+            return;
+        }
+        if self.base_mesh.is_none() {
+            self.base_mesh = Some(Arc::clone(&self.mesh));
+        }
+        let base = self.base_mesh.as_ref().unwrap();
+        let mut evaluated = crate::modifiers::evaluate_stack(base, &self.modifiers);
+        evaluated.revision = self.mesh.revision.wrapping_add(1).max(1);
+        self.mesh = Arc::new(evaluated);
+    }
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum InteractionMode {
     Object = 0,
     Edit = 1,
+    Sculpt = 2,
 }
 
 impl InteractionMode {
     pub fn from_i32(v: i32) -> Self {
         match v {
             1 => Self::Edit,
+            2 => Self::Sculpt,
             _ => Self::Object,
         }
     }
@@ -113,6 +144,8 @@ pub enum ShadingMode {
     Solid = 1,
     Material = 2,
     XRay = 3,
+    MatCapClay = 4,
+    MatCapChrome = 5,
 }
 
 impl ShadingMode {
@@ -122,6 +155,8 @@ impl ShadingMode {
             1 => Self::Solid,
             2 => Self::Material,
             3 => Self::XRay,
+            4 => Self::MatCapClay,
+            5 => Self::MatCapChrome,
             _ => Self::Solid,
         }
     }
@@ -722,6 +757,8 @@ impl Scene {
             id,
             name,
             mesh: Arc::new(mesh),
+            base_mesh: None,
+            modifiers: Vec::new(),
             transform: Transform::default(),
             material: Material::default(),
             visible: true,
@@ -914,6 +951,16 @@ impl Scene {
                 id: new_id,
                 name: format!("{}.{suffix}", src.name),
                 mesh,
+                base_mesh: src.base_mesh.as_ref().map(|bm| {
+                    if linked_instance {
+                        Arc::clone(bm)
+                    } else {
+                        let mut c = (**bm).clone();
+                        c.bump_revision();
+                        Arc::new(c)
+                    }
+                }),
+                modifiers: src.modifiers.clone(),
                 transform,
                 material: src.material,
                 visible: src.visible,

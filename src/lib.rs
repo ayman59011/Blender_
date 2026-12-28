@@ -1,17 +1,21 @@
 pub mod bmesh;
 pub mod boolean_csg;
+pub mod bvh;
 pub mod camera;
 pub mod curves_gen;
 pub mod edit;
 pub mod engine;
 pub mod engine_edit;
+pub mod engine_mod_sculpt;
 pub mod format_gltf;
 pub mod format_obj;
 pub mod gl;
 pub mod math;
 pub mod mesh;
+pub mod modifiers;
 pub mod project_brs;
 pub mod scene;
+pub mod sculpt;
 
 #[cfg(target_os = "android")]
 pub mod jni_bridge;
@@ -627,5 +631,195 @@ mod tests {
         let cd = cobj.curve.as_ref().expect("curve preserved in .brs v2");
         assert!((cd.bevel_radius - 0.18).abs() < 1e-4);
         assert_eq!(cd.resolution, 20);
+    }
+
+    #[test]
+    fn test_modifier_stack_and_brs_v3_roundtrip() {
+        use crate::modifiers::{apply_modifier, voxel_remesh, Modifier, ModifierKind};
+
+        let cube = Mesh::cube(1.8);
+        let plane = Mesh::plane(2.0, 2);
+
+        // Exercise every single modifier in the stack!
+        let cases = [
+            (ModifierKind::Mirror, &cube),
+            (ModifierKind::Subsurf, &cube),
+            (ModifierKind::Solidify, &plane),
+            (ModifierKind::Array, &cube),
+            (ModifierKind::Bevel, &cube),
+            (ModifierKind::Decimate, &Mesh::uv_sphere(1.0, 14, 10)),
+            (ModifierKind::Displace, &Mesh::uv_sphere(1.0, 12, 8)),
+            (ModifierKind::SimpleDeform, &cube),
+            (ModifierKind::Remesh, &cube),
+            (ModifierKind::Triangulate, &cube),
+            (ModifierKind::WeightedNormal, &cube),
+        ];
+        for (idx, (kind, src)) in cases.iter().enumerate() {
+            let m = Modifier::default_of(idx as u32 + 1, *kind);
+            let out = apply_modifier(src, &m);
+            assert!(!out.vertices.is_empty(), "mod {kind:?} empty verts");
+            assert!(out.tri_count() >= 4, "mod {kind:?} too few tris");
+            assert!(out.bounds().is_valid(), "mod {kind:?} invalid bounds");
+        }
+
+        // Verify Decimate reduces triangle count on a sphere
+        let sp = Mesh::uv_sphere(1.0, 16, 12);
+        let dec = apply_modifier(&sp, &Modifier::default_of(99, ModifierKind::Decimate));
+        assert!(dec.tri_count() < sp.tri_count());
+
+        // Verify Voxel Remesh builds valid smooth surface
+        let rem = voxel_remesh(&cube, 14);
+        assert!(rem.tri_count() > 20);
+        assert!(rem.bounds().is_valid());
+
+        // Non-destructive Engine stack lifecycle: add -> reorder -> toggle -> .brs v3 save/load -> apply
+        let mut eng = Engine::default();
+        let orig_tris = eng.scene.selected().unwrap().mesh.tri_count();
+        assert_eq!(orig_tris, 12);
+
+        eng.add_modifier(ModifierKind::Subsurf as i32).expect("add subsurf");
+        let sub_id = eng.scene.selected().unwrap().modifiers[0].id;
+        assert!(eng.scene.selected().unwrap().mesh.tri_count() > orig_tris);
+        assert!(eng.scene.selected().unwrap().base_mesh.is_some());
+
+        // Toggle OFF restores exact base triangle count
+        eng.modifier_action(sub_id, 0).expect("toggle off");
+        assert_eq!(eng.scene.selected().unwrap().mesh.tri_count(), orig_tris);
+
+        // Toggle ON again + add Mirror modifier
+        eng.modifier_action(sub_id, 0).expect("toggle on");
+        eng.add_modifier(ModifierKind::Mirror as i32).expect("add mirror");
+        let mir_id = eng.scene.selected().unwrap().modifiers[1].id;
+        eng.modifier_action(mir_id, 1).expect("move up");
+        assert_eq!(eng.scene.selected().unwrap().modifiers[0].id, mir_id);
+
+        // Save/load .brs v3 preserves modifier stack and base_mesh!
+        let saved_v3 = project_brs::save_project(&eng);
+        let mut loaded = Engine::default();
+        project_brs::load_project(&mut loaded, &saved_v3).expect("load v3");
+        let lo = loaded.scene.selected().unwrap();
+        assert_eq!(lo.modifiers.len(), 2);
+        assert!(lo.base_mesh.is_some());
+        assert_eq!(lo.modifiers[0].kind, ModifierKind::Mirror);
+        assert_eq!(lo.modifiers[1].kind, ModifierKind::Subsurf);
+
+        // Apply all clears modifiers and bakes mesh permanently
+        loaded.modifier_action(0, 6).expect("apply all");
+        assert!(loaded.scene.selected().unwrap().modifiers.is_empty());
+        assert!(loaded.scene.selected().unwrap().base_mesh.is_none());
+        assert!(loaded.scene.selected().unwrap().mesh.tri_count() > orig_tris);
+    }
+
+    #[test]
+    fn test_bvh_frustum_sculpt_mode_and_delta_undo() {
+        use crate::bvh::{frustum_intersects_aabb, Bvh};
+        use crate::math::Ray;
+        use crate::scene::InteractionMode;
+        use crate::sculpt::SculptBrush;
+
+        let sp = Mesh::uv_sphere(1.0, 20, 14);
+        let bvh = Bvh::build(&sp);
+        assert!(bvh.node_count() > 1);
+
+        // BVH raycast hits front face of sphere
+        let hit = bvh.raycast(&sp, Ray::new(Vec3::new(0.0, 0.0, 5.0), Vec3::new(0.0, 0.0, -1.0)));
+        assert!(hit.is_some());
+        let (_, t, pt) = hit.unwrap();
+        assert!((t - 4.0).abs() < 0.15);
+        assert!((pt.z - 1.0).abs() < 0.15);
+
+        // Sphere query returns local verts
+        let mut qv = Vec::new();
+        bvh.query_sphere(&sp, Vec3::new(0.0, 0.0, 1.0), 0.5, &mut qv);
+        assert!(!qv.is_empty());
+
+        // Frustum culling: origin box visible, far behind-camera box culled
+        let eng = Engine::default();
+        let vp = eng.camera.view_proj();
+        let cube_b = eng.scene.selected().unwrap().world_bounds();
+        assert!(frustum_intersects_aabb(vp, cube_b));
+        let offscreen = crate::math::Aabb {
+            min: Vec3::new(1000.0, 1000.0, 1000.0),
+            max: Vec3::new(1002.0, 1002.0, 1002.0),
+        };
+        assert!(!frustum_intersects_aabb(vp, offscreen));
+
+        // Sculpt Mode stroke + Delta Undo/Redo + Mask + Voxel Remesh
+        let mut se = Engine::default();
+        se.scene.add_primitive(1); // UV Sphere
+        se.set_mode(InteractionMode::Sculpt).expect("enter sculpt");
+        assert!(se.sculpt_bvh.is_some());
+
+        let before_pos: Vec<Vec3> = se
+            .scene
+            .selected()
+            .unwrap()
+            .mesh
+            .vertices
+            .iter()
+            .map(|v| v.position())
+            .collect();
+
+        let cx = se.camera.width * 0.5;
+        let cy = se.camera.height * 0.5;
+        se.set_sculpt_brush(SculptBrush::Draw as i32);
+        let hit_sc = se.sculpt_touch(0, cx, cy, 0.9, 0.2, false);
+        assert!(hit_sc, "sculpt ray should hit centered sphere");
+        se.sculpt_touch(1, cx + 8.0, cy + 4.0, 0.9, 0.2, false);
+        se.sculpt_touch(2, cx + 8.0, cy + 4.0, 0.9, 0.2, false);
+        assert_eq!(se.sculpt_session.undo_deltas.len(), 1);
+
+        let after_pos: Vec<Vec3> = se
+            .scene
+            .selected()
+            .unwrap()
+            .mesh
+            .vertices
+            .iter()
+            .map(|v| v.position())
+            .collect();
+        let moved = before_pos
+            .iter()
+            .zip(after_pos.iter())
+            .filter(|(a, b)| (**a - **b).length() > 1e-4)
+            .count();
+        assert!(moved > 0, "sculpt stroke must move vertices");
+
+        // Delta Undo restores EXACT positions!
+        assert!(se.sculpt_undo_delta());
+        let undone_pos: Vec<Vec3> = se
+            .scene
+            .selected()
+            .unwrap()
+            .mesh
+            .vertices
+            .iter()
+            .map(|v| v.position())
+            .collect();
+        let max_err = before_pos
+            .iter()
+            .zip(undone_pos.iter())
+            .map(|(a, b)| (*a - *b).length())
+            .fold(0.0f32, f32::max);
+        assert!(max_err < 1e-5, "delta undo mismatch: {max_err}");
+
+        // Delta Redo re-applies exact positions!
+        assert!(se.sculpt_redo_delta());
+        let redone_moved = before_pos
+            .iter()
+            .zip(se.scene.selected().unwrap().mesh.vertices.iter())
+            .filter(|(a, v)| (**a - v.position()).length() > 1e-4)
+            .count();
+        assert_eq!(redone_moved, moved);
+
+        // Mask actions + Voxel Remesh inside Sculpt Mode
+        se.sculpt_mask_action(1).expect("invert mask"); // all 1.0
+        assert!(se.sculpt_session.mask.iter().all(|&m| m > 0.9));
+        se.sculpt_mask_action(0).expect("clear mask"); // all 0.0
+        assert!(se.sculpt_session.mask.iter().all(|&m| m < 1e-4));
+
+        se.sculpt_voxel_remesh(14).expect("voxel remesh");
+        assert!(se.sculpt_bvh.is_some());
+        assert!(se.scene.selected().unwrap().mesh.tri_count() > 20);
     }
 }

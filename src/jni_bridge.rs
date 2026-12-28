@@ -161,7 +161,7 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_onSurfaceCreated(
         match Renderer::new() {
             Ok(r) => {
                 app.renderer = Some(r);
-                log_info("Rust Renderer v0.5.0 ready");
+                log_info("Rust Renderer v0.7.0 ready");
             }
             Err(e) => {
                 log_error(&format!("Renderer init error: {e}"));
@@ -271,6 +271,8 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_setShadingMode(
             ShadingMode::Solid => "Shading: Solid",
             ShadingMode::Material => "Shading: Material",
             ShadingMode::XRay => "Shading: X-Ray",
+            ShadingMode::MatCapClay => "Shading: MatCap Clay",
+            ShadingMode::MatCapChrome => "Shading: MatCap Chrome",
         }
         .to_string();
         app.engine.mark_dirty();
@@ -446,6 +448,8 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_addPrimitive(
         if app.engine.mode == InteractionMode::Edit {
             app.engine.sync_edit_bmesh_to_object();
             app.engine.exit_edit_mode_silent();
+        } else if app.engine.mode == InteractionMode::Sculpt {
+            app.engine.exit_sculpt_mode_silent();
         }
         let up = app.engine.camera.up_axis;
         let id = app.engine.scene.add_primitive_at(kind, up, None);
@@ -469,6 +473,10 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_selectObject(
         {
             app.engine.sync_edit_bmesh_to_object();
             app.engine.exit_edit_mode_silent();
+        } else if app.engine.mode == InteractionMode::Sculpt
+            && (id < 0 || app.engine.sculpt_session.object_id != Some(id as u32))
+        {
+            app.engine.exit_sculpt_mode_silent();
         }
         if id < 0 {
             app.engine.scene.deselect_all();
@@ -1068,13 +1076,150 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_setMaterial(
 }
 
 #[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_addModifier(
+    env: JNIEnv,
+    _cls: JClass,
+    kind: JInt,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let res = app.engine.add_modifier(kind);
+        result_to_msg(&mut app.engine, res)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_modifierAction(
+    env: JNIEnv,
+    _cls: JClass,
+    modId: JInt,
+    action: JInt,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let res = app.engine.modifier_action(modId as u32, action);
+        result_to_msg(&mut app.engine, res)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_updateModifier(
+    env: JNIEnv,
+    _cls: JClass,
+    modId: JInt,
+    p1: JFloat,
+    p2: JFloat,
+    count: JInt,
+    subMode: JInt,
+    flags: JInt,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let res = app
+            .engine
+            .update_modifier(modId as u32, p1, p2, count, subMode, flags as u8);
+        result_to_msg(&mut app.engine, res)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_setSculptBrush(
+    _env: JNIEnv,
+    _cls: JClass,
+    brush: JInt,
+) {
+    with_app((), |app| app.engine.set_sculpt_brush(brush));
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_setSculptSettings(
+    _env: JNIEnv,
+    _cls: JClass,
+    radius: JFloat,
+    strength: JFloat,
+    invert: JBoolean,
+    symX: JBoolean,
+    symY: JBoolean,
+    symZ: JBoolean,
+    radial: JInt,
+    dyntopo: JBoolean,
+    usePressure: JBoolean,
+    palmReject: JBoolean,
+) {
+    with_app((), |app| {
+        app.engine.set_sculpt_settings(
+            radius,
+            strength,
+            invert != 0,
+            symX != 0,
+            symY != 0,
+            symZ != 0,
+            radial,
+            dyntopo != 0,
+            usePressure != 0,
+            palmReject != 0,
+        );
+    });
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_onSculptTouch(
+    _env: JNIEnv,
+    _cls: JClass,
+    phase: JInt,
+    x: JFloat,
+    y: JFloat,
+    pressure: JFloat,
+    tilt: JFloat,
+    invert: JBoolean,
+) -> JBoolean {
+    let hit = with_app(false, |app| {
+        app.engine
+            .sculpt_touch(phase, x, y, pressure, tilt, invert != 0)
+    });
+    u8::from(hit)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_sculptMaskAction(
+    env: JNIEnv,
+    _cls: JClass,
+    action: JInt,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let res = app.engine.sculpt_mask_action(action);
+        result_to_msg(&mut app.engine, res)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_sculptVoxelRemesh(
+    env: JNIEnv,
+    _cls: JClass,
+    resolution: JInt,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let res = app.engine.sculpt_voxel_remesh(resolution);
+        result_to_msg(&mut app.engine, res)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
 pub extern "system" fn Java_com_blenderrs_app_NativeBridge_undo(
     _env: JNIEnv,
     _cls: JClass,
 ) {
     with_app((), |app| {
+        if app.engine.mode == InteractionMode::Sculpt && app.engine.sculpt_undo_delta() {
+            return;
+        }
         if app.engine.scene.undo() {
             app.engine.after_scene_undo_redo();
+            if app.engine.mode == InteractionMode::Sculpt {
+                app.engine.exit_sculpt_mode_silent();
+            }
             app.engine.status_message = "Undo".to_string();
             app.engine.bump_overlay();
             app.engine.mark_dirty();
@@ -1088,8 +1233,14 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_redo(
     _cls: JClass,
 ) {
     with_app((), |app| {
+        if app.engine.mode == InteractionMode::Sculpt && app.engine.sculpt_redo_delta() {
+            return;
+        }
         if app.engine.scene.redo() {
             app.engine.after_scene_undo_redo();
+            if app.engine.mode == InteractionMode::Sculpt {
+                app.engine.exit_sculpt_mode_silent();
+            }
             app.engine.status_message = "Redo".to_string();
             app.engine.bump_overlay();
             app.engine.mark_dirty();

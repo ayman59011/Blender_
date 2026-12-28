@@ -123,32 +123,32 @@
 
 ---
 
-### المرحلة 5 (`v0.6`) — مكدس المُعدّلات غير المدمر (`Modifier Stack`)
+### المرحلة 5 (`v0.6`) — مكدس المُعدّلات غير المدمر (`Modifier Stack`) ✅ (مكتملة ضمن `v0.7.0`)
 *الهدف: تعديلات مرنة قابلة للتعديل والتعطيل والترتيب دون تدمير الشبكة الأصلية.*
-- فصل **`Base Mesh`** عن **`Evaluated Mesh`** مع التخزين المؤقت (`Evaluation Cache`).
-- المُعدّلات الأساسية:
-  - `Mirror` (مع `Clipping` و`Merge Threshold` واختيار محاور متعددة).
-  - `Subdivision Surface` (`Catmull-Clark` حقيقي + `Simple`).
-  - `Solidify` (إعطاء سماكة للأسطح الرقيقة).
-  - `Array` (خطي، دائري، أو مع إزاحة كائن).
-  - `Bevel` غير مدمر.
-  - `Decimate` (تقليص المثلثات لحماية أداء الهواتف باستخدام `Quadric Error Metrics`).
-  - `Displace` (إزاحة بالضوضاء أو صورة).
-  - `Simple Deform` (`Twist`, `Bend`, `Taper`, `Stretch`).
-  - `Remesh` (`Voxel` أو `Smooth`) + `Triangulate` + `Weighted Normal`.
-- أزرار إعادة الترتيب (`Up/Down`)، الإخفاء/الإظهار، النسخ، و**`Apply`**.
+- [x] فصل **`Base Mesh`** عن **`Evaluated Mesh`** مع التخزين المؤقت (`base_mesh: Option<Arc<Mesh>>` + حفظ كامل في `.brs v3`).
+- [x] المُعدّلات الأساسية (`src/modifiers.rs` — 11 مُعدّلاً نقياً في Rust):
+  - [x] `Mirror` (مع `Clipping` و`Merge Threshold` واختيار محاور متعددة).
+  - [x] `Subdivision Surface` (`Catmull-Clark` حقيقي + `Simple`).
+  - [x] `Solidify` (إعطاء سماكة للأسطح الرقيقة وإغلاق الحواف).
+  - [x] `Array` (خطي `Linear` ودائري `Radial`).
+  - [x] `Bevel` غير مدمر على الحواف الحادة.
+  - [x] `Decimate` (تقليص المثلثات باستخدام `Quadric Error Metrics`).
+  - [x] `Displace` (إزاحة بالضوضاء `3D FBM Noise`).
+  - [x] `Simple Deform` (`Twist`, `Bend`, `Taper`, `Stretch`).
+  - [x] `Remesh` (`Voxel Surface Nets` أو `Smooth`) + `Triangulate` + `Weighted Normal`.
+- [x] أزرار إعادة الترتيب (`▲/▼`)، الإخفاء/الإظهار، النسخ (`⧉`)، تعديل القيم، **`Apply`** الفردي، و**`Apply All`**.
 
 ---
 
-### المرحلة 6 (`v0.7`) — التسريع المكاني `BVH` ووضع النحت والقلم (`Sculpt Mode`)
-*الهدف: نحت عضوي سلس يصل إلى مئات الآلاف من المثلثات على الهاتف.*
-- بناء `src/bvh.rs` (`BVH` قابل للتحديث الجزئي `Refit`) لتسريع `Ray Picking` والنحت وعزل الأجزاء (`Frustum Culling`).
-- **فرش النحت:** `Draw`, `Clay Strips`, `Grab`, `Snake Hook`, `Smooth`, `Inflate`, `Pinch`, `Flatten`, `Crease`, `Scrape`, `Mask`.
-- **دعم الأقلام الذكية (`Stylus`):** قراءة `MotionEvent.getPressure()` و`getAxisValue(AXIS_TILT)` ورفض راحة اليد (`Palm Rejection`).
-- **التناظر (`Symmetry X/Y/Z` + `Radial`)**.
-- **`Delta Undo` للنحت:** تخزين مواضع النقاط المتغيرة فقط لكل ضربة فرشاة بدل نسخ الشبكة كاملة!
-- **تحديد/إخفاء (`Masking` & `Face Sets`)** + **`Dynamic Topology (Dyntopo)`** مبسطة أو **`Voxel Remesh`** سريع.
-- إظهار **MatCap** مخصّص للنحت (مثل الطين الأحمر `Clay` والفضي اللامع لفحص الانحناءات).
+### المرحلة 6 (`v0.7`) — التسريع المكاني `BVH` ووضع النحت والقلم (`Sculpt Mode`) ✅ (مكتملة ضمن `v0.7.0`)
+*الهدف: نحت عضوي سلس يصل إلى عشرات/مئات الآلاف من المثلثات على الهاتف.*
+- [x] بناء `src/bvh.rs` (`BVH` قابل للتحديث الجزئي `Refit` بـ O(N)) لتسريع `Ray Picking` والنحت وعزل الأجزاء خارج الكاميرا (`Frustum Culling`).
+- [x] **12 فرشاة نحت (`src/sculpt.rs`):** `Draw`, `Clay Strips`, `Grab`, `Snake Hook`, `Smooth`, `Inflate`, `Pinch`, `Flatten`, `Crease`, `Scrape`, `Mask`, `FaceSet`.
+- [x] **دعم الأقلام الذكية (`Stylus`):** قراءة `MotionEvent.getPressure()` و`getAxisValue(AXIS_TILT)` وقلب الممحاة (`TOOL_TYPE_ERASER`) ورفض راحة اليد (`Palm Rejection`).
+- [x] **التناظر (`Symmetry X/Y/Z` + `Radial`)**.
+- [x] **`Delta Undo / Redo` للنحت:** تخزين مواضع/أقنعة النقاط المتغيرة فقط لكل ضربة فرشاة بدل نسخ الشبكة كاملة!
+- [x] **تحديد/إخفاء (`Masking` & `Face Sets`)** + **`Dynamic Topology (Dyntopo)`** مبسطة + **`Voxel Remesh`** سريع.
+- [x] إظهار **MatCap** مخصّص للنحت (الطين الأحمر **`Clay`** والفضي اللامع **`Chrome`** لفحص الانحناءات مباشرة في الـ Shader دون صور خارجية).
 
 ---
 

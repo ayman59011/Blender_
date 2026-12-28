@@ -176,6 +176,7 @@ impl Engine {
         self.edit_gesture_pts.clear();
         self.edit_drag = None;
         self.edit_undo_stack.clear();
+        self.exit_sculpt_mode_silent();
         if matches!(
             self.tool,
             ToolMode::BoxSelect | ToolMode::LassoSelect | ToolMode::Knife
@@ -223,10 +224,15 @@ impl Engine {
             return Ok(match mode {
                 InteractionMode::Object => "Object Mode".to_string(),
                 InteractionMode::Edit => "Edit Mode".to_string(),
+                InteractionMode::Sculpt => "Sculpt Mode".to_string(),
             });
         }
         match mode {
+            InteractionMode::Sculpt => self.enter_sculpt_mode(),
             InteractionMode::Edit => {
+                if self.mode == InteractionMode::Sculpt {
+                    self.exit_sculpt_mode_silent();
+                }
                 let obj = self
                     .scene
                     .selected()
@@ -266,7 +272,9 @@ impl Engine {
                 Ok(msg)
             }
             InteractionMode::Object => {
-                self.sync_edit_bmesh_to_object();
+                if self.mode == InteractionMode::Edit {
+                    self.sync_edit_bmesh_to_object();
+                }
                 self.exit_edit_mode_silent();
                 let msg = "Object Mode".to_string();
                 self.status_message = msg.clone();

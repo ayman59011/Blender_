@@ -73,11 +73,15 @@ public class MainActivity extends Activity {
     private LinearLayout editModeSection;
     private LinearLayout advancedSection;
     private LinearLayout activeCurveSection;
+    private LinearLayout modifierSection;
+    private LinearLayout modifiersList;
+    private LinearLayout sculptSection;
     private TextView hudPill;
     private TextView statusText;
     private TextView statsText;
     private TextView transformReadout;
     private TextView editStatsBadge;
+    private TextView sculptStatsBadge;
 
     private TextView modeToggleBtn;
     private TextView propRailBtn;
@@ -91,12 +95,22 @@ public class MainActivity extends Activity {
     private TextView redoBtn;
     private TextView panelToggleBtn;
 
-    private final TextView[] shadingBtns = new TextView[4];
+    private final TextView[] shadingBtns = new TextView[6];
     private final TextView[] toolBtns = new TextView[9];
     private final TextView[] axisBtns = new TextView[4];
     private final TextView[] filterBtns = new TextView[3];
     private final TextView[] editElemBtns = new TextView[3];
     private final TextView[] falloffBtns = new TextView[4];
+    private final TextView[] brushBtns = new TextView[12];
+    private final TextView[] symBtns = new TextView[4]; // X, Y, Z, Rad
+
+    private SeekBar sculptRadiusBar;
+    private SeekBar sculptStrengthBar;
+    private CheckBox sculptInvertBox;
+    private CheckBox sculptDyntopoBox;
+    private CheckBox sculptPressureBox;
+    private CheckBox sculptPalmBox;
+    private String lastModSignature = "";
 
     private CheckBox propCheckBox;
     private SeekBar propRadiusBar;
@@ -126,6 +140,18 @@ public class MainActivity extends Activity {
     private float curCurveBevel = 0.14f;
     private int curCurveRes = 24;
     private boolean curCurveClosed = false;
+    private int curSculptBrush = 0;
+    private float curSculptRadius = 0.65f;
+    private float curSculptStrength = 0.45f;
+    private boolean curSculptInvert = false;
+    private boolean curSymX = true;
+    private boolean curSymY = false;
+    private boolean curSymZ = false;
+    private int curRadialSym = 1;
+    private boolean curDyntopo = false;
+    private boolean curUsePressure = true;
+    private boolean curPalmReject = true;
+    private int curRemeshRes = 20;
     private boolean curSnapEnabled = false;
     private float curSnapMove = 0.5f;
     private float curSnapRot = 15f;
@@ -449,13 +475,16 @@ public class MainActivity extends Activity {
         modeToggleBtn = chipButton(Strings.modeObj(), COL_BTN, COL_TEXT);
         modeToggleBtn.setTypeface(Typeface.DEFAULT_BOLD);
         modeToggleBtn.setOnClickListener(v ->
-                runResultAndSync(() -> NativeBridge.setInteractionMode(curMode == 0 ? 1 : 0)));
+                runResultAndSync(() -> NativeBridge.setInteractionMode((curMode + 1) % 3)));
         row.addView(modeToggleBtn);
 
         addDivider(row, true);
 
-        String[] shadeNames = {Strings.shadeWire(), Strings.shadeSolid(), Strings.shadeMat(), Strings.shadeXRay()};
-        for (int i = 0; i < 4; i++) {
+        String[] shadeNames = {
+                Strings.shadeWire(), Strings.shadeSolid(), Strings.shadeMat(),
+                Strings.shadeXRay(), Strings.shadeClay(), Strings.shadeChrome()
+        };
+        for (int i = 0; i < shadeNames.length; i++) {
             final int mode = i;
             TextView b = chipButton(shadeNames[i], COL_BTN, COL_TEXT);
             b.setOnClickListener(v -> runAndSync(() -> NativeBridge.setShadingMode(mode)));
@@ -982,6 +1011,142 @@ public class MainActivity extends Activity {
                 runResultAndSync(() -> NativeBridge.addProcedural(idx)), 0xFF2E3830));
         content.addView(advancedSection);
 
+        // --- MODIFIER STACK (v0.6) ---
+        modifierSection = new LinearLayout(this);
+        modifierSection.setOrientation(LinearLayout.VERTICAL);
+        modifierSection.addView(sectionHeader(Strings.secModifiers()));
+
+        modifiersList = new LinearLayout(this);
+        modifiersList.setOrientation(LinearLayout.VERTICAL);
+        modifierSection.addView(modifiersList);
+
+        modifierSection.addView(buttonGrid(Strings.modNames(), 3, idx ->
+                runResultAndSync(() -> NativeBridge.addModifier(idx)), 0xFF2B3442));
+
+        TextView applyAllBtn = fullWidthButton(Strings.applyAllMods(), 0xFF2C503B, 0xFFD9FFE6);
+        applyAllBtn.setOnClickListener(v -> runResultAndSync(() -> NativeBridge.modifierAction(0, 6)));
+        modifierSection.addView(applyAllBtn);
+        content.addView(modifierSection);
+
+        // --- SCULPT MODE (v0.7) ---
+        sculptSection = new LinearLayout(this);
+        sculptSection.setOrientation(LinearLayout.VERTICAL);
+        sculptSection.setVisibility(View.GONE);
+        sculptSection.addView(sectionHeader(Strings.secSculpt()));
+
+        sculptStatsBadge = new TextView(this);
+        sculptStatsBadge.setTextColor(COL_CYAN);
+        sculptStatsBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        sculptStatsBadge.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        sculptStatsBadge.setPadding(dp(6), dp(2), dp(6), dp(4));
+        sculptSection.addView(sculptStatsBadge);
+
+        String[] bNames = Strings.brushNames();
+        for (int row = 0; row < 4; row++) {
+            LinearLayout br = new LinearLayout(this);
+            br.setOrientation(LinearLayout.HORIZONTAL);
+            for (int col = 0; col < 3; col++) {
+                final int bid = row * 3 + col;
+                TextView bb = chipButton(bNames[bid], COL_BTN, COL_TEXT);
+                bb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
+                bb.setOnClickListener(v -> runAndSync(() -> NativeBridge.setSculptBrush(bid)));
+                brushBtns[bid] = bb;
+                br.addView(bb, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            }
+            sculptSection.addView(br);
+        }
+
+        sculptSection.addView(smallLabel(Strings.brushRadius()));
+        sculptRadiusBar = new SeekBar(this);
+        sculptRadiusBar.setMax(39); // 0.1 .. 4.0
+        sculptRadiusBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onStartTrackingTouch(SeekBar s) {}
+            @Override public void onProgressChanged(SeekBar s, int p, boolean fromUser) {
+                if (!updatingSliders && fromUser) {
+                    curSculptRadius = 0.1f + (p / 10f);
+                    pushSculptSettings();
+                }
+            }
+            @Override public void onStopTrackingTouch(SeekBar s) { syncState(); }
+        });
+        sculptSection.addView(sculptRadiusBar);
+
+        sculptSection.addView(smallLabel(Strings.brushStrength()));
+        sculptStrengthBar = new SeekBar(this);
+        sculptStrengthBar.setMax(100);
+        sculptStrengthBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onStartTrackingTouch(SeekBar s) {}
+            @Override public void onProgressChanged(SeekBar s, int p, boolean fromUser) {
+                if (!updatingSliders && fromUser) {
+                    curSculptStrength = Math.max(0.02f, p / 100f);
+                    pushSculptSettings();
+                }
+            }
+            @Override public void onStopTrackingTouch(SeekBar s) { syncState(); }
+        });
+        sculptSection.addView(sculptStrengthBar);
+
+        LinearLayout symRow = new LinearLayout(this);
+        symRow.setOrientation(LinearLayout.HORIZONTAL);
+        String[] sLabels = {"Sym X", "Sym Y", "Sym Z", "Rad"};
+        for (int i = 0; i < 4; i++) {
+            final int si = i;
+            TextView sb = chipButton(sLabels[i], COL_BTN, COL_TEXT);
+            sb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
+            sb.setOnClickListener(v -> {
+                if (si == 0) curSymX = !curSymX;
+                else if (si == 1) curSymY = !curSymY;
+                else if (si == 2) curSymZ = !curSymZ;
+                else curRadialSym = curRadialSym >= 8 ? 1 : (curRadialSym == 1 ? 4 : curRadialSym + 2);
+                pushSculptSettings();
+                syncState();
+            });
+            symBtns[i] = sb;
+            symRow.addView(sb, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        }
+        sculptSection.addView(symRow);
+
+        sculptInvertBox = new CheckBox(this);
+        sculptInvertBox.setText(Strings.sculptInvert());
+        sculptInvertBox.setTextColor(COL_RED);
+        sculptInvertBox.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        sculptInvertBox.setOnClickListener(v -> { curSculptInvert = sculptInvertBox.isChecked(); pushSculptSettings(); syncState(); });
+        sculptSection.addView(sculptInvertBox);
+
+        sculptDyntopoBox = new CheckBox(this);
+        sculptDyntopoBox.setText(Strings.sculptDyntopo());
+        sculptDyntopoBox.setTextColor(COL_ORANGE);
+        sculptDyntopoBox.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        sculptDyntopoBox.setOnClickListener(v -> { curDyntopo = sculptDyntopoBox.isChecked(); pushSculptSettings(); syncState(); });
+        sculptSection.addView(sculptDyntopoBox);
+
+        sculptPressureBox = new CheckBox(this);
+        sculptPressureBox.setText(Strings.sculptPressure());
+        sculptPressureBox.setTextColor(COL_TEXT);
+        sculptPressureBox.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        sculptPressureBox.setOnClickListener(v -> { curUsePressure = sculptPressureBox.isChecked(); pushSculptSettings(); syncState(); });
+        sculptSection.addView(sculptPressureBox);
+
+        sculptPalmBox = new CheckBox(this);
+        sculptPalmBox.setText(Strings.sculptPalm());
+        sculptPalmBox.setTextColor(COL_TEXT);
+        sculptPalmBox.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        sculptPalmBox.setOnClickListener(v -> {
+            curPalmReject = sculptPalmBox.isChecked();
+            glView.setPalmReject(curPalmReject);
+            pushSculptSettings();
+            syncState();
+        });
+        sculptSection.addView(sculptPalmBox);
+
+        sculptSection.addView(buttonGrid(Strings.maskActions(), 2, idx ->
+                runResultAndSync(() -> NativeBridge.sculptMaskAction(idx)), 0xFF33313A));
+
+        TextView remeshBtn = fullWidthButton(Strings.voxelRemesh(), 0xFF284252, COL_CYAN);
+        remeshBtn.setOnClickListener(v -> runResultAndSync(() -> NativeBridge.sculptVoxelRemesh(curRemeshRes)));
+        sculptSection.addView(remeshBtn);
+        content.addView(sculptSection);
+
         // --- MATERIAL ---
         content.addView(sectionHeader(Strings.secMaterial()));
         LinearLayout swatchRow1 = new LinearLayout(this);
@@ -1149,15 +1314,23 @@ public class MainActivity extends Activity {
             String dragLabel = s.optString("dragLabel", "");
 
             boolean inEdit = curMode == 1;
-            String modeTag = inEdit && !editStats.isEmpty() ? ("  |  " + editStats) : "";
+            boolean inSculpt = curMode == 2;
+            boolean inObj = curMode == 0;
+            String modeTag = inEdit && !editStats.isEmpty() ? ("  |  " + editStats) : (inSculpt ? "  |  SCULPT" : "");
             statsText.setText(String.format(Locale.US,
                     "Obj:%d  Sel:%d  V:%d  T:%d  [%s]%s  %d FPS",
                     count, selCount, verts, tris, selName.isEmpty() ? "-" : selName, modeTag, fps));
             statusText.setText(status);
 
             glView.setCurrentTool(tool);
-            modeToggleBtn.setText(inEdit ? Strings.modeEdit() : Strings.modeObj());
-            highlightChip(modeToggleBtn, inEdit);
+            glView.setInteractionMode(curMode);
+            modeToggleBtn.setText(inEdit ? Strings.modeEdit() : (inSculpt ? Strings.modeSculpt() : Strings.modeObj()));
+            if (inSculpt) {
+                modeToggleBtn.setBackground(roundBox(0xFF1F4E5F, dp(6), COL_CYAN));
+                modeToggleBtn.setTextColor(COL_CYAN);
+            } else {
+                highlightChip(modeToggleBtn, inEdit);
+            }
             editRailGroup.setVisibility(inEdit ? View.VISIBLE : View.GONE);
             for (int i = 0; i < 3; i++) highlightChip(editElemBtns[i], i == curEditElem);
             highlightChip(propRailBtn, curPropEnabled);
@@ -1166,14 +1339,44 @@ public class MainActivity extends Activity {
                 editModeSection.setVisibility(inEdit ? View.VISIBLE : View.GONE);
             }
             if (advancedSection != null) {
-                advancedSection.setVisibility(inEdit ? View.GONE : View.VISIBLE);
+                advancedSection.setVisibility(inObj ? View.VISIBLE : View.GONE);
+            }
+            if (modifierSection != null) {
+                modifierSection.setVisibility(inObj ? View.VISIBLE : View.GONE);
+            }
+            if (sculptSection != null) {
+                sculptSection.setVisibility(inSculpt ? View.VISIBLE : View.GONE);
             }
             if (activeCurveSection != null) {
-                activeCurveSection.setVisibility(!inEdit && curHasCurve ? View.VISIBLE : View.GONE);
+                activeCurveSection.setVisibility(inObj && curHasCurve ? View.VISIBLE : View.GONE);
             }
             if (editStatsBadge != null) {
                 editStatsBadge.setText(editStats);
             }
+
+            JSONObject sc = s.optJSONObject("sculpt");
+            if (sc != null) {
+                curSculptBrush = sc.optInt("brush", 0);
+                curSculptRadius = (float) sc.optDouble("radius", 0.65);
+                curSculptStrength = (float) sc.optDouble("strength", 0.45);
+                curSculptInvert = sc.optBoolean("invert", false);
+                curSymX = sc.optBoolean("symX", true);
+                curSymY = sc.optBoolean("symY", false);
+                curSymZ = sc.optBoolean("symZ", false);
+                curRadialSym = sc.optInt("radial", 1);
+                curDyntopo = sc.optBoolean("dyntopo", false);
+                curUsePressure = sc.optBoolean("pressure", true);
+                curPalmReject = sc.optBoolean("palm", true);
+                curRemeshRes = sc.optInt("remeshRes", 20);
+                glView.setPalmReject(curPalmReject);
+                if (sculptStatsBadge != null) {
+                    sculptStatsBadge.setText(String.format(Locale.US,
+                            "ΔU:%d  ΔR:%d  Mask:%d  Set:#%d",
+                            sc.optInt("undo", 0), sc.optInt("redo", 0),
+                            sc.optInt("maskCnt", 0), sc.optInt("faceSet", 1)));
+                }
+            }
+
             updatingSliders = true;
             if (propCheckBox != null) propCheckBox.setChecked(curPropEnabled);
             if (propRadiusBar != null) {
@@ -1189,7 +1392,36 @@ public class MainActivity extends Activity {
                 curveResBar.setProgress(Math.max(0, Math.min(60, curCurveRes - 6)));
             }
             if (curveClosedBox != null) curveClosedBox.setChecked(curCurveClosed);
+            for (int i = 0; i < brushBtns.length; i++) {
+                if (brushBtns[i] != null) highlightChip(brushBtns[i], i == curSculptBrush);
+            }
+            if (symBtns[0] != null) highlightChip(symBtns[0], curSymX);
+            if (symBtns[1] != null) highlightChip(symBtns[1], curSymY);
+            if (symBtns[2] != null) highlightChip(symBtns[2], curSymZ);
+            if (symBtns[3] != null) {
+                symBtns[3].setText(curRadialSym > 1 ? ("R" + curRadialSym) : "Rad");
+                highlightChip(symBtns[3], curRadialSym > 1);
+            }
+            if (sculptRadiusBar != null) {
+                sculptRadiusBar.setProgress(Math.max(0, Math.min(39, Math.round((curSculptRadius - 0.1f) * 10f))));
+            }
+            if (sculptStrengthBar != null) {
+                sculptStrengthBar.setProgress(Math.max(2, Math.min(100, Math.round(curSculptStrength * 100f))));
+            }
+            if (sculptInvertBox != null) sculptInvertBox.setChecked(curSculptInvert);
+            if (sculptDyntopoBox != null) sculptDyntopoBox.setChecked(curDyntopo);
+            if (sculptPressureBox != null) sculptPressureBox.setChecked(curUsePressure);
+            if (sculptPalmBox != null) sculptPalmBox.setChecked(curPalmReject);
             updatingSliders = false;
+
+            if (rightDrawer.getVisibility() == View.VISIBLE && inObj) {
+                JSONArray mods = s.optJSONArray("modifiers");
+                String msig = mods != null ? mods.toString() : "[]";
+                if (!msig.equals(lastModSignature)) {
+                    lastModSignature = msig;
+                    rebuildModifiersList(mods);
+                }
+            }
 
             // Live HUD pill (transform drag or measure readout)
             JSONObject msr = s.optJSONObject("measure");
@@ -1218,7 +1450,7 @@ public class MainActivity extends Activity {
                 showErrorDialog("OpenGL ES Error", status);
             }
 
-            for (int i = 0; i < 4; i++) highlightChip(shadingBtns[i], i == curShading);
+            for (int i = 0; i < shadingBtns.length; i++) highlightChip(shadingBtns[i], i == curShading);
             for (int i = 0; i < toolBtns.length; i++) highlightChip(toolBtns[i], i == tool);
 
             int[] axisColors = {COL_TEXT, COL_RED, COL_GREEN, COL_BLUE};
@@ -1521,6 +1753,115 @@ public class MainActivity extends Activity {
                     } catch (Exception e) {
                         toast(String.valueOf(e.getMessage()));
                     }
+                })
+                .setNegativeButton(Strings.cancel(), null)
+                .show();
+    }
+
+    private void pushSculptSettings() {
+        final float r = curSculptRadius, st = curSculptStrength;
+        final boolean inv = curSculptInvert, sx = curSymX, sy = curSymY, sz = curSymZ;
+        final int rad = curRadialSym;
+        final boolean dyn = curDyntopo, pres = curUsePressure, palm = curPalmReject;
+        glView.queueRenderAction(() ->
+                NativeBridge.setSculptSettings(r, st, inv, sx, sy, sz, rad, dyn, pres, palm));
+    }
+
+    private void rebuildModifiersList(JSONArray mods) {
+        if (modifiersList == null) return;
+        modifiersList.removeAllViews();
+        if (mods == null || mods.length() == 0) return;
+
+        for (int i = 0; i < mods.length(); i++) {
+            JSONObject m = mods.optJSONObject(i);
+            if (m == null) continue;
+            final int id = m.optInt("id");
+            final String name = m.optString("name", "Mod");
+            final String sum = m.optString("sum", "");
+            final boolean enabled = m.optBoolean("enabled", true);
+
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(4), dp(3), dp(4), dp(3));
+            row.setBackground(roundBox(enabled ? 0xFF282E38 : 0xFF202226, dp(6), 0x44FFFFFF));
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rlp.setMargins(0, dp(2), 0, dp(2));
+            row.setLayoutParams(rlp);
+
+            TextView title = new TextView(this);
+            title.setText(name + " · " + sum);
+            title.setTextColor(enabled ? COL_TEXT : COL_MUTED);
+            title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.2f);
+            title.setSingleLine(true);
+            final JSONObject modCopy = m;
+            title.setOnClickListener(v -> showEditModifierDialog(modCopy));
+            row.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            row.addView(miniBtn("▲", COL_TEXT, v -> runResultAndSync(() -> NativeBridge.modifierAction(id, 1))));
+            row.addView(miniBtn("▼", COL_TEXT, v -> runResultAndSync(() -> NativeBridge.modifierAction(id, 2))));
+            row.addView(miniBtn(enabled ? "●" : "○", enabled ? COL_GREEN : COL_MUTED,
+                    v -> runResultAndSync(() -> NativeBridge.modifierAction(id, 0))));
+            row.addView(miniBtn("⧉", COL_CYAN, v -> runResultAndSync(() -> NativeBridge.modifierAction(id, 3))));
+            row.addView(miniBtn("✓", COL_ORANGE, v -> runResultAndSync(() -> NativeBridge.modifierAction(id, 5))));
+            row.addView(miniBtn("✕", COL_RED, v -> runResultAndSync(() -> NativeBridge.modifierAction(id, 4))));
+            modifiersList.addView(row);
+        }
+    }
+
+    private TextView miniBtn(String label, int color, View.OnClickListener click) {
+        TextView tv = new TextView(this);
+        tv.setText(label);
+        tv.setTextColor(color);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        tv.setPadding(dp(4), dp(2), dp(4), dp(2));
+        tv.setOnClickListener(click);
+        return tv;
+    }
+
+    private void showEditModifierDialog(JSONObject m) {
+        final int id = m.optInt("id");
+        final String name = m.optString("name", "Modifier");
+        final float p1 = (float) m.optDouble("p1", 0.0);
+        final float p2 = (float) m.optDouble("p2", 0.0);
+        final int cnt = m.optInt("cnt", 1);
+        final int sub = m.optInt("sub", 0);
+        final int flags = m.optInt("flags", 0);
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+        root.setPadding(dp(16), dp(12), dp(16), dp(8));
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        EditText p1Et = makeNumField(String.format(Locale.US, "%.3f", p1));
+        EditText p2Et = makeNumField(String.format(Locale.US, "%.3f", p2));
+        EditText cntEt = makeNumField(String.valueOf(cnt));
+        row.addView(labeledCell("Param 1", p1Et), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(labeledCell("Param 2", p2Et), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(labeledCell("Count/Lvl", cntEt), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        root.addView(row);
+
+        LinearLayout row2 = new LinearLayout(this);
+        row2.setOrientation(LinearLayout.HORIZONTAL);
+        EditText subEt = makeNumField(String.valueOf(sub));
+        EditText flgEt = makeNumField(String.valueOf(flags));
+        row2.addView(labeledCell("SubMode", subEt), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        row2.addView(labeledCell("AxisFlags", flgEt), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        root.addView(row2);
+
+        new AlertDialog.Builder(this)
+                .setTitle(name)
+                .setView(root)
+                .setPositiveButton(Strings.apply(), (d, w) -> {
+                    final float np1 = parseFloat(p1Et, p1);
+                    final float np2 = parseFloat(p2Et, p2);
+                    final int ncnt = Math.round(parseFloat(cntEt, cnt));
+                    final int nsub = Math.round(parseFloat(subEt, sub));
+                    final int nflg = Math.round(parseFloat(flgEt, flags));
+                    runResultAndSync(() -> NativeBridge.updateModifier(id, np1, np2, ncnt, nsub, nflg));
                 })
                 .setNegativeButton(Strings.cancel(), null)
                 .show();

@@ -217,6 +217,15 @@ impl Mul<f32> for Vec3 {
     }
 }
 
+impl std::ops::MulAssign<f32> for Vec3 {
+    #[inline]
+    fn mul_assign(&mut self, s: f32) {
+        self.x *= s;
+        self.y *= s;
+        self.z *= s;
+    }
+}
+
 impl Div<f32> for Vec3 {
     type Output = Self;
     #[inline]
@@ -289,6 +298,14 @@ impl Quat {
     #[inline]
     pub const fn new(x: f32, y: f32, z: f32, w: f32) -> Self {
         Self { x, y, z, w }
+    }
+
+    #[inline]
+    pub fn rotate_vec(self, v: Vec3) -> Vec3 {
+        let qv = Vec3::new(self.x, self.y, self.z);
+        let uv = qv.cross(v);
+        let uuv = qv.cross(uv);
+        v + (uv * self.w + uuv) * 2.0
     }
 
     pub fn from_axis_angle(axis: Vec3, radians: f32) -> Self {

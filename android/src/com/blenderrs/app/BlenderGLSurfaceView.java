@@ -31,9 +31,13 @@ public class BlenderGLSurfaceView extends GLSurfaceView {
     private LongPressListener onLongPress;
     private SelectionOverlayView overlayView;
     private int currentTool = 1;
+    private int interactionMode = 0; // 0=Object, 1=Edit, 2=Sculpt
+    private boolean palmReject = true;
+    private boolean stylusActiveInGesture = false;
+    private boolean sculptStrokeActive = false;
 
     private final Runnable longPressRunnable = () -> {
-        if (!twoFingerActive && currentTool < SelectionOverlayView.TOOL_BOX) {
+        if (!twoFingerActive && interactionMode != 2 && currentTool < SelectionOverlayView.TOOL_BOX) {
             longPressTriggered = true;
             if (onLongPress != null) {
                 onLongPress.onLongPress(downX, downY);
@@ -73,6 +77,14 @@ public class BlenderGLSurfaceView extends GLSurfaceView {
         this.currentTool = tool;
     }
 
+    public void setInteractionMode(int mode) {
+        this.interactionMode = mode;
+    }
+
+    public void setPalmReject(boolean enabled) {
+        this.palmReject = enabled;
+    }
+
     public void setOnInteractionFinished(Runnable cb) {
         this.onInteractionFinished = cb;
     }
@@ -96,6 +108,10 @@ public class BlenderGLSurfaceView extends GLSurfaceView {
         int count = event.getPointerCount();
 
         if (count >= 2) {
+            // Palm rejection: ignore accidental second finger while actively sculpting with a stylus
+            if (interactionMode == 2 && palmReject && stylusActiveInGesture) {
+                return true;
+            }
             handler.removeCallbacks(longPressRunnable);
             if (overlayView != null) overlayView.clear();
             final float x1 = event.getX(0);
@@ -104,6 +120,7 @@ public class BlenderGLSurfaceView extends GLSurfaceView {
             final float y2 = event.getY(1);
             final boolean start = !twoFingerActive || action == MotionEvent.ACTION_POINTER_DOWN;
             twoFingerActive = true;
+            sculptStrokeActive = false;
             longPressTriggered = false;
             queueRenderAction(() -> NativeBridge.onTouchTwoFinger(x1, y1, x2, y2, start));
             return true;
@@ -111,6 +128,62 @@ public class BlenderGLSurfaceView extends GLSurfaceView {
 
         final float x = event.getX(0);
         final float y = event.getY(0);
+        final int toolType = event.getToolType(0);
+        final boolean isStylus = toolType == MotionEvent.TOOL_TYPE_STYLUS || toolType == MotionEvent.TOOL_TYPE_ERASER;
+        final boolean isEraser = toolType == MotionEvent.TOOL_TYPE_ERASER;
+        final float pressure = isStylus ? Math.max(0.1f, Math.min(1.0f, event.getPressure(0))) : 0.85f;
+        final float tilt = isStylus ? Math.max(0f, Math.min(1.5f, event.getAxisValue(MotionEvent.AXIS_TILT, 0))) : 0f;
+
+        if (interactionMode == 2) {
+            switch (action) {
+                case MotionEvent.ACTION_DOWN:
+                    twoFingerActive = false;
+                    stylusActiveInGesture = isStylus;
+                    downX = x;
+                    downY = y;
+                    queueRenderAction(() -> {
+                        boolean hit = NativeBridge.onSculptTouch(0, x, y, pressure, tilt, isEraser);
+                        sculptStrokeActive = hit;
+                        if (!hit) {
+                            NativeBridge.onTouchDown(x, y);
+                        }
+                    });
+                    return true;
+                case MotionEvent.ACTION_MOVE:
+                    if (!twoFingerActive) {
+                        queueRenderAction(() -> {
+                            if (sculptStrokeActive) {
+                                NativeBridge.onSculptTouch(1, x, y, pressure, tilt, isEraser);
+                            } else {
+                                NativeBridge.onTouchMove(x, y);
+                            }
+                        });
+                    }
+                    return true;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    stylusActiveInGesture = false;
+                    final boolean wasTwo = twoFingerActive;
+                    twoFingerActive = false;
+                    queueRenderAction(() -> {
+                        if (wasTwo) {
+                            NativeBridge.onTouchTwoFingerEnd();
+                        } else if (sculptStrokeActive) {
+                            NativeBridge.onSculptTouch(2, x, y, pressure, tilt, isEraser);
+                            sculptStrokeActive = false;
+                        } else {
+                            NativeBridge.onTouchUp(x, y);
+                        }
+                        if (onInteractionFinished != null) {
+                            post(onInteractionFinished);
+                        }
+                    });
+                    return true;
+                default:
+                    return super.onTouchEvent(event);
+            }
+        }
+
         boolean isGesture = currentTool >= SelectionOverlayView.TOOL_BOX;
 
         switch (action) {

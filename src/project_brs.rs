@@ -18,7 +18,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 const MAGIC: &[u8; 4] = b"BRS1";
-const FORMAT_VERSION: u16 = 2;
+const FORMAT_VERSION: u16 = 3;
 const FLAG_COMPRESSED: u16 = 1;
 const MAX_UNCOMPRESSED_BYTES: usize = 128 * 1024 * 1024;
 const MAX_LZ_DIST: usize = 32767;
@@ -269,15 +269,27 @@ pub fn save_project(engine: &Engine) -> Vec<u8> {
     let mut ptr_to_idx: HashMap<usize, u32> = HashMap::new();
     let mut unique_meshes: Vec<&Arc<Mesh>> = Vec::new();
     let mut obj_mesh_indices: Vec<u32> = Vec::with_capacity(engine.scene.objects.len());
+    let mut obj_base_indices: Vec<i32> = Vec::with_capacity(engine.scene.objects.len());
+
+    fn intern_mesh<'a>(
+        m: &'a Arc<Mesh>,
+        ptr_to_idx: &mut HashMap<usize, u32>,
+        unique_meshes: &mut Vec<&'a Arc<Mesh>>,
+    ) -> u32 {
+        let key = Arc::as_ptr(m) as usize;
+        *ptr_to_idx.entry(key).or_insert_with(|| {
+            let id = unique_meshes.len() as u32;
+            unique_meshes.push(m);
+            id
+        })
+    }
 
     for obj in &engine.scene.objects {
-        let key = Arc::as_ptr(&obj.mesh) as usize;
-        let idx = *ptr_to_idx.entry(key).or_insert_with(|| {
-            let id = unique_meshes.len() as u32;
-            unique_meshes.push(&obj.mesh);
-            id
+        obj_mesh_indices.push(intern_mesh(&obj.mesh, &mut ptr_to_idx, &mut unique_meshes));
+        obj_base_indices.push(match obj.base_mesh.as_ref() {
+            Some(bm) => intern_mesh(bm, &mut ptr_to_idx, &mut unique_meshes) as i32,
+            None => -1,
         });
-        obj_mesh_indices.push(idx);
     }
 
     w.u32(unique_meshes.len() as u32);
@@ -303,7 +315,13 @@ pub fn save_project(engine: &Engine) -> Vec<u8> {
     // 5. Objects
     w.u32(engine.scene.next_id);
     w.u32(engine.scene.objects.len() as u32);
-    for (obj, &mesh_idx) in engine.scene.objects.iter().zip(obj_mesh_indices.iter()) {
+    for ((obj, &mesh_idx), &base_idx) in engine
+        .scene
+        .objects
+        .iter()
+        .zip(obj_mesh_indices.iter())
+        .zip(obj_base_indices.iter())
+    {
         w.u32(obj.id);
         w.str(&obj.name);
         w.u32(mesh_idx);
@@ -332,6 +350,19 @@ pub fn save_project(engine: &Engine) -> Vec<u8> {
             }
         } else {
             w.bool(false);
+        }
+        // v3: base_mesh + non-destructive modifier stack
+        w.i32(base_idx);
+        w.u32(obj.modifiers.len() as u32);
+        for m in &obj.modifiers {
+            w.u32(m.id);
+            w.u8(m.kind as u8);
+            w.bool(m.enabled);
+            w.f32(m.param1);
+            w.f32(m.param2);
+            w.i32(m.count);
+            w.i32(m.sub_mode);
+            w.u8(m.flags);
         }
     }
 
@@ -369,7 +400,7 @@ pub fn load_project(engine: &mut Engine, bytes: &[u8]) -> Result<String, String>
         return Err("Invalid .brs file header".to_string());
     }
     let version = u16::from_le_bytes([bytes[4], bytes[5]]);
-    if version != 1 && version != FORMAT_VERSION {
+    if !(1..=FORMAT_VERSION).contains(&version) {
         return Err(format!("Unsupported .brs version: {version}"));
     }
     let flags = u16::from_le_bytes([bytes[6], bytes[7]]);
@@ -538,10 +569,48 @@ pub fn load_project(engine: &mut Engine, bytes: &[u8]) -> Result<String, String>
         } else {
             None
         };
+        let (base_mesh, modifiers) = if version >= 3 {
+            let base_raw = r.i32()?;
+            let bm = if base_raw >= 0 {
+                meshes.get(base_raw as usize).cloned()
+            } else {
+                None
+            };
+            let m_count = r.u32()? as usize;
+            if m_count > 128 {
+                return Err("BRS object has too many modifiers".to_string());
+            }
+            let mut mods = Vec::with_capacity(m_count);
+            for _ in 0..m_count {
+                let mid = r.u32()?;
+                let kind = crate::modifiers::ModifierKind::from_i32(r.u8()? as i32);
+                let enabled = r.bool()?;
+                let param1 = r.f32()?;
+                let param2 = r.f32()?;
+                let count = r.i32()?;
+                let sub_mode = r.i32()?;
+                let flags = r.u8()?;
+                mods.push(crate::modifiers::Modifier {
+                    id: mid,
+                    kind,
+                    enabled,
+                    param1,
+                    param2,
+                    count,
+                    sub_mode,
+                    flags,
+                });
+            }
+            (bm, mods)
+        } else {
+            (None, Vec::new())
+        };
         objects.push(SceneObject {
             id,
             name,
             mesh,
+            base_mesh,
+            modifiers,
             transform: Transform {
                 position,
                 rotation,
@@ -623,6 +692,14 @@ pub fn load_project(engine: &mut Engine, bytes: &[u8]) -> Result<String, String>
     engine.transform_space = transform_space;
     engine.snap = snap;
     engine.cursor_pos = cursor_pos;
+    let max_mod = engine
+        .scene
+        .objects
+        .iter()
+        .flat_map(|o| o.modifiers.iter().map(|m| m.id))
+        .max()
+        .unwrap_or(0);
+    engine.next_mod_id = engine.next_mod_id.max(max_mod.saturating_add(1));
     engine.exit_edit_mode_silent();
     engine.measure_points.clear();
     engine.drag_live_label.clear();

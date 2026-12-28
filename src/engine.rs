@@ -70,19 +70,24 @@ impl Default for SnapSettings {
     }
 }
 
+use crate::bmesh::{BMesh, FalloffType, SelectElement};
+use crate::bvh::Bvh;
+use crate::modifiers::Modifier;
+use crate::scene::InteractionMode;
+use crate::sculpt::{SculptSession, SculptSettings};
+use std::collections::{HashMap, HashSet};
+
 #[derive(Clone, Debug)]
 struct ClipboardItem {
     name: String,
     mesh: Arc<Mesh>,
+    base_mesh: Option<Arc<Mesh>>,
+    modifiers: Vec<Modifier>,
     transform: Transform,
     material: Material,
     collection_id: u32,
     curve: Option<crate::curves_gen::CurveData>,
 }
-
-use crate::bmesh::{BMesh, FalloffType, SelectElement};
-use crate::scene::InteractionMode;
-use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Debug)]
 pub(crate) struct DragSnapshot {
@@ -143,6 +148,12 @@ pub struct Engine {
     pub(crate) edit_drag: Option<EditDragState>,
     pub(crate) edit_undo_stack: Vec<BMesh>,
 
+    // Modifier Stack & Sculpt Mode (`BVH`) state (Phase 5 v0.6 & Phase 6 v0.7)
+    pub(crate) next_mod_id: u32,
+    pub sculpt_cfg: SculptSettings,
+    pub sculpt_session: SculptSession,
+    pub(crate) sculpt_bvh: Option<Bvh>,
+
     clipboard: Vec<ClipboardItem>,
     pub(crate) drag_mode: DragMode,
     pub(crate) down_pos: Vec2,
@@ -193,6 +204,10 @@ impl Default for Engine {
             edit_gesture_pts: Vec::new(),
             edit_drag: None,
             edit_undo_stack: Vec::new(),
+            next_mod_id: 1,
+            sculpt_cfg: SculptSettings::default(),
+            sculpt_session: SculptSession::default(),
+            sculpt_bvh: None,
             clipboard: Vec::new(),
             drag_mode: DragMode::None,
             down_pos: Vec2::ZERO,
@@ -456,18 +471,26 @@ impl Engine {
                 continue;
             }
             let local_ray = Ray::new(local_origin, local_dir);
-            let mut hit_obj: Option<f32> = None;
-            for tri in obj.mesh.indices.chunks_exact(3) {
-                let v0 = obj.mesh.vertices[tri[0] as usize].position();
-                let v1 = obj.mesh.vertices[tri[1] as usize].position();
-                let v2 = obj.mesh.vertices[tri[2] as usize].position();
-                if let Some(lt) = local_ray.intersect_triangle(v0, v1, v2) {
-                    let wt = lt / dir_scale;
-                    if hit_obj.is_none_or(|b| wt < b) {
-                        hit_obj = Some(wt);
+            let hit_obj: Option<f32> = if self.sculpt_session.object_id == Some(obj.id) {
+                self.sculpt_bvh
+                    .as_ref()
+                    .and_then(|bvh| bvh.raycast(&obj.mesh, local_ray))
+                    .map(|(_, lt, _)| lt / dir_scale)
+            } else {
+                let mut best: Option<f32> = None;
+                for tri in obj.mesh.indices.chunks_exact(3) {
+                    let v0 = obj.mesh.vertices[tri[0] as usize].position();
+                    let v1 = obj.mesh.vertices[tri[1] as usize].position();
+                    let v2 = obj.mesh.vertices[tri[2] as usize].position();
+                    if let Some(lt) = local_ray.intersect_triangle(v0, v1, v2) {
+                        let wt = lt / dir_scale;
+                        if best.is_none_or(|b| wt < b) {
+                            best = Some(wt);
+                        }
                     }
                 }
-            }
+                best
+            };
             if let Some(t) = hit_obj {
                 if closest.is_none_or(|c| t < c.1) {
                     closest = Some((obj.id, t, ray.at(t)));
@@ -1146,6 +1169,8 @@ impl Engine {
                         Some(ClipboardItem {
                             name: o.name.clone(),
                             mesh: Arc::clone(&o.mesh),
+                            base_mesh: o.base_mesh.clone(),
+                            modifiers: o.modifiers.clone(),
                             transform: o.transform,
                             material: o.material,
                             collection_id: o.collection_id,
@@ -1185,6 +1210,8 @@ impl Engine {
                         id,
                         name: format!("{}.paste", item.name),
                         mesh: item.mesh,
+                        base_mesh: item.base_mesh,
+                        modifiers: item.modifiers,
                         transform: tr,
                         material: item.material,
                         visible: true,
@@ -1566,6 +1593,59 @@ impl Engine {
         };
         let edit_stats = self.edit_stats_string();
 
+        let mut mods_json = String::from("[");
+        if let Some(o) = sel {
+            for (i, m) in o.modifiers.iter().enumerate() {
+                if i > 0 {
+                    mods_json.push(',');
+                }
+                mods_json.push_str(&format!(
+                    concat!(
+                        "{{\"id\":{},\"kind\":{},\"name\":\"{}\",\"enabled\":{},",
+                        "\"p1\":{:.3},\"p2\":{:.3},\"cnt\":{},\"sub\":{},\"flags\":{},\"sum\":\"{}\"}}"
+                    ),
+                    m.id,
+                    m.kind as i32,
+                    m.kind.name(),
+                    m.enabled,
+                    m.param1,
+                    m.param2,
+                    m.count,
+                    m.sub_mode,
+                    m.flags,
+                    Self::json_escape(&m.summary())
+                ));
+            }
+        }
+        mods_json.push(']');
+
+        let mask_cnt = self.sculpt_session.mask.iter().filter(|&&v| v > 0.05).count();
+        let sc = &self.sculpt_cfg;
+        let sculpt_json = format!(
+            concat!(
+                "{{\"brush\":{},\"radius\":{:.2},\"strength\":{:.2},\"invert\":{},",
+                "\"symX\":{},\"symY\":{},\"symZ\":{},\"radial\":{},\"dyntopo\":{},",
+                "\"pressure\":{},\"palm\":{},\"remeshRes\":{},\"undo\":{},\"redo\":{},",
+                "\"maskCnt\":{},\"faceSet\":{}}}"
+            ),
+            sc.brush as i32,
+            sc.radius,
+            sc.strength,
+            sc.invert,
+            sc.sym_x,
+            sc.sym_y,
+            sc.sym_z,
+            sc.radial_sym,
+            sc.dyntopo,
+            sc.use_pressure,
+            sc.palm_reject,
+            sc.remesh_res,
+            self.sculpt_session.undo_deltas.len(),
+            self.sculpt_session.redo_deltas.len(),
+            mask_cnt,
+            sc.active_face_set
+        );
+
         format!(
             concat!(
                 "{{\"stateVersion\":{},\"collections\":{},\"objects\":{},\"selIds\":{},\"selCount\":{},",
@@ -1576,6 +1656,7 @@ impl Engine {
                 "\"mode\":{},\"editElem\":{},\"editStats\":\"{}\",",
                 "\"propEnabled\":{},\"propRadius\":{:.2},\"propFalloff\":{},",
                 "\"hasCurve\":{},\"curveType\":{},\"curveBevel\":{:.3},\"curveRes\":{},\"curveClosed\":{},",
+                "\"modifiers\":{},\"sculpt\":{},",
                 "\"shading\":{},\"tool\":{},\"axis\":{},\"ortho\":{},\"grid\":{},",
                 "\"upAxis\":{},\"space\":{},\"multiSelect\":{},",
                 "\"snapEnabled\":{},\"snapMove\":{:.2},\"snapRot\":{:.1},\"snapScale\":{:.2},",
@@ -1623,6 +1704,8 @@ impl Engine {
             c_bevel,
             c_res,
             c_closed,
+            mods_json,
+            sculpt_json,
             self.shading as i32,
             self.tool as i32,
             self.axis as i32,
