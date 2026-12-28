@@ -59,6 +59,18 @@ pub mod raw {
     pub const GL_REPEAT: GLenum = 0x2901;
     pub const GL_CLAMP_TO_EDGE: GLenum = 0x812F;
     pub const GL_UNPACK_ALIGNMENT: GLenum = 0x0CF5;
+    pub const GL_FRAMEBUFFER: GLenum = 0x8D40;
+    pub const GL_COLOR_ATTACHMENT0: GLenum = 0x8CE0;
+    pub const GL_DEPTH_ATTACHMENT: GLenum = 0x8D00;
+    pub const GL_FRAMEBUFFER_COMPLETE: GLenum = 0x8CD5;
+    pub const GL_DEPTH_COMPONENT: GLenum = 0x1902;
+    pub const GL_DEPTH_COMPONENT24: GLenum = 0x81A6;
+    pub const GL_NONE: GLenum = 0;
+    pub const GL_LINEAR_MIPMAP_LINEAR: GLenum = 0x2703;
+    pub const GL_ONE: GLenum = 1;
+    pub const GL_TEXTURE1: GLenum = 0x84C1;
+    pub const GL_TEXTURE2: GLenum = 0x84C2;
+    pub const GL_TEXTURE3: GLenum = 0x84C3;
 
     #[link(name = "GLESv3")]
     extern "C" {
@@ -69,6 +81,7 @@ pub mod raw {
         pub fn glDisable(cap: GLenum);
         pub fn glDepthFunc(func: GLenum);
         pub fn glDepthMask(flag: GLboolean);
+        pub fn glColorMask(r: GLboolean, g: GLboolean, b: GLboolean, a: GLboolean);
         pub fn glCullFace(mode: GLenum);
         pub fn glBlendFunc(sfactor: GLenum, dfactor: GLenum);
         pub fn glLineWidth(width: GLfloat);
@@ -96,6 +109,8 @@ pub mod raw {
         pub fn glUniform2f(location: GLint, v0: GLfloat, v1: GLfloat);
         pub fn glUniform3f(location: GLint, v0: GLfloat, v1: GLfloat, v2: GLfloat);
         pub fn glUniform4f(location: GLint, v0: GLfloat, v1: GLfloat, v2: GLfloat, v3: GLfloat);
+        pub fn glUniform3fv(location: GLint, count: GLsizei, value: *const GLfloat);
+        pub fn glUniform4fv(location: GLint, count: GLsizei, value: *const GLfloat);
         pub fn glUniformMatrix3fv(location: GLint, count: GLsizei, transpose: GLboolean, value: *const GLfloat);
         pub fn glUniformMatrix4fv(location: GLint, count: GLsizei, transpose: GLboolean, value: *const GLfloat);
 
@@ -104,10 +119,24 @@ pub mod raw {
         pub fn glBufferData(target: GLenum, size: GLsizeiptr, data: *const c_void, usage: GLenum);
         pub fn glDeleteBuffers(n: GLsizei, buffers: *const GLuint);
 
+        pub fn glGenFramebuffers(n: GLsizei, framebuffers: *mut GLuint);
+        pub fn glDeleteFramebuffers(n: GLsizei, framebuffers: *const GLuint);
+        pub fn glBindFramebuffer(target: GLenum, framebuffer: GLuint);
+        pub fn glFramebufferTexture2D(
+            target: GLenum,
+            attachment: GLenum,
+            textarget: GLenum,
+            texture: GLuint,
+            level: GLint,
+        );
+        pub fn glCheckFramebufferStatus(target: GLenum) -> GLenum;
+        pub fn glDrawBuffers(n: GLsizei, bufs: *const GLenum);
+
         pub fn glGenTextures(n: GLsizei, textures: *mut GLuint);
         pub fn glDeleteTextures(n: GLsizei, textures: *const GLuint);
         pub fn glBindTexture(target: GLenum, texture: GLuint);
         pub fn glActiveTexture(texture: GLenum);
+        pub fn glGenerateMipmap(target: GLenum);
         pub fn glTexParameteri(target: GLenum, pname: GLenum, param: GLint);
         pub fn glTexImage2D(
             target: GLenum,

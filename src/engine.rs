@@ -72,8 +72,10 @@ impl Default for SnapSettings {
 
 use crate::bmesh::{BMesh, FalloffType, SelectElement};
 use crate::bvh::Bvh;
+use crate::lights_env::{EnvState, LightData};
 use crate::modifiers::Modifier;
 use crate::paint::{PaintSettings, PaintTexture};
+use crate::pbr::{ImageTex, MaterialSlot, ShaderGraph};
 use crate::scene::InteractionMode;
 use crate::sculpt::{SculptSession, SculptSettings};
 use crate::uv::UvChannel;
@@ -94,6 +96,13 @@ struct ClipboardItem {
     active_uv: usize,
     vertex_colors: Vec<[f32; 3]>,
     paint_tex: Option<PaintTexture>,
+    material_slots: Vec<MaterialSlot>,
+    active_mat_slot: usize,
+    face_materials: Vec<u16>,
+    pbr_tex: Option<ImageTex>,
+    normal_tex: Option<ImageTex>,
+    shader_preset: u8,
+    light: Option<LightData>,
 }
 
 #[derive(Clone, Debug)]
@@ -168,6 +177,11 @@ pub struct Engine {
     pub(crate) paint_smear_color: Option<[f32; 3]>,
     pub(crate) paint_seed: u32,
 
+    // PBR Shader Graph, Env IBL & Post-Process state (Phase 9 v1.0 & Phase 10 v1.1)
+    pub shader_graph: ShaderGraph,
+    pub env: EnvState,
+    pub(crate) tex_rev_counter: u64,
+
     clipboard: Vec<ClipboardItem>,
     pub(crate) drag_mode: DragMode,
     pub(crate) down_pos: Vec2,
@@ -227,6 +241,9 @@ impl Default for Engine {
             paint_bvh: None,
             paint_smear_color: None,
             paint_seed: 1,
+            shader_graph: ShaderGraph::from_preset(0),
+            env: EnvState::default(),
+            tex_rev_counter: 1,
             clipboard: Vec::new(),
             drag_mode: DragMode::None,
             down_pos: Vec2::ZERO,
@@ -1199,6 +1216,13 @@ impl Engine {
                             active_uv: o.active_uv,
                             vertex_colors: o.vertex_colors.clone(),
                             paint_tex: o.paint_tex.clone(),
+                            material_slots: o.material_slots.clone(),
+                            active_mat_slot: o.active_mat_slot,
+                            face_materials: o.face_materials.clone(),
+                            pbr_tex: o.pbr_tex.clone(),
+                            normal_tex: o.normal_tex.clone(),
+                            shader_preset: o.shader_preset,
+                            light: o.light.clone(),
                         })
                     })
                     .collect();
@@ -1248,6 +1272,13 @@ impl Engine {
                         active_uv: item.active_uv,
                         vertex_colors: item.vertex_colors,
                         paint_tex: item.paint_tex,
+                        material_slots: item.material_slots,
+                        active_mat_slot: item.active_mat_slot,
+                        face_materials: item.face_materials,
+                        pbr_tex: item.pbr_tex,
+                        normal_tex: item.normal_tex,
+                        shader_preset: item.shader_preset,
+                        light: item.light,
                     });
                     pasted.push(id);
                 }
@@ -1704,6 +1735,67 @@ impl Engine {
             uv_count, active_uv, active_uv_name, seam_count, self.show_uv_checker
         );
 
+        let pbr_json = if let Some(o) = sel {
+            let m = &o.material;
+            let slot_cnt = o.material_slots.len().max(1);
+            let slot_name = o
+                .material_slots
+                .get(o.active_mat_slot)
+                .map(|s| Self::json_escape(&s.name))
+                .unwrap_or_else(|| "Mat.000".to_string());
+            format!(
+                concat!(
+                    "{{\"em\":[{:.3},{:.3},{:.3}],\"emStr\":{:.2},\"ao\":{:.2},\"normStr\":{:.2},",
+                    "\"alpha\":{:.2},\"alphaMode\":{},\"cutoff\":{:.2},",
+                    "\"proc\":{},\"procScale\":{:.1},\"c2\":[{:.3},{:.3},{:.3}],",
+                    "\"slotCnt\":{},\"slotIdx\":{},\"slotName\":\"{}\",\"shader\":{},",
+                    "\"hasBaseTex\":{},\"hasNormTex\":{}}}"
+                ),
+                m.emission[0], m.emission[1], m.emission[2], m.emission_strength,
+                m.ao_strength, m.normal_strength,
+                m.alpha, m.alpha_mode as i32, m.alpha_cutoff,
+                m.proc_kind as i32, m.proc_scale,
+                m.proc_color2[0], m.proc_color2[1], m.proc_color2[2],
+                slot_cnt, o.active_mat_slot, slot_name, o.shader_preset,
+                o.pbr_tex.is_some(), o.normal_tex.is_some()
+            )
+        } else {
+            "{\"em\":[0,0,0],\"emStr\":0,\"ao\":1,\"normStr\":0,\"alpha\":1,\"alphaMode\":0,\"cutoff\":0.5,\"proc\":0,\"procScale\":6,\"c2\":[0.2,0.2,0.2],\"slotCnt\":1,\"slotIdx\":0,\"slotName\":\"Mat.000\",\"shader\":0,\"hasBaseTex\":false,\"hasNormTex\":false}".to_string()
+        };
+
+        let light_obj_json = if let Some(l) = sel.and_then(|o| o.light.as_ref()) {
+            format!(
+                "{{\"isLight\":true,\"kind\":{},\"color\":[{:.3},{:.3},{:.3}],\"intensity\":{:.2},\"range\":{:.1},\"spotDeg\":{:.1},\"areaSize\":{:.2},\"shadows\":{}}}",
+                l.kind as i32, l.color[0], l.color[1], l.color[2],
+                l.intensity, l.range, l.spot_angle_deg, l.area_size, l.cast_shadows
+            )
+        } else {
+            "{\"isLight\":false}".to_string()
+        };
+
+        let env_json = format!(
+            "{{\"mode\":{},\"elev\":{:.1},\"azim\":{:.1},\"turb\":{:.2},\"exp\":{:.2},\"hasHdr\":{}}}",
+            self.env.env_mode as i32,
+            self.env.sky.sun_elevation_deg,
+            self.env.sky.sun_azimuth_deg,
+            self.env.sky.turbidity,
+            self.env.sky.exposure,
+            self.env.hdr_env.is_some()
+        );
+
+        let pp = &self.env.pp;
+        let pp_json = format!(
+            concat!(
+                "{{\"shadows\":{},\"shadowRes\":{},\"catcher\":{},\"toneMap\":{},\"exp\":{:.2},",
+                "\"bloom\":{},\"bloomStr\":{:.2},\"ssao\":{},\"ssaoStr\":{:.2},",
+                "\"vig\":{:.2},\"fxaa\":{},\"cb\":[{:.2},{:.2},{:.2}]}}"
+            ),
+            pp.shadow_enabled, pp.shadow_res, pp.shadow_catcher, pp.tone_map as i32, pp.exposure,
+            pp.bloom_enabled, pp.bloom_strength, pp.ssao_enabled, pp.ssao_strength,
+            pp.vignette_strength, pp.fxaa_enabled,
+            pp.color_balance[0], pp.color_balance[1], pp.color_balance[2]
+        );
+
         format!(
             concat!(
                 "{{\"stateVersion\":{},\"collections\":{},\"objects\":{},\"selIds\":{},\"selCount\":{},",
@@ -1715,6 +1807,7 @@ impl Engine {
                 "\"propEnabled\":{},\"propRadius\":{:.2},\"propFalloff\":{},",
                 "\"hasCurve\":{},\"curveType\":{},\"curveBevel\":{:.3},\"curveRes\":{},\"curveClosed\":{},",
                 "\"modifiers\":{},\"sculpt\":{},\"uv\":{},\"paint\":{},",
+                "\"pbr\":{},\"lightObj\":{},\"env\":{},\"pp\":{},",
                 "\"shading\":{},\"tool\":{},\"axis\":{},\"ortho\":{},\"grid\":{},",
                 "\"upAxis\":{},\"space\":{},\"multiSelect\":{},",
                 "\"snapEnabled\":{},\"snapMove\":{:.2},\"snapRot\":{:.1},\"snapScale\":{:.2},",
@@ -1766,6 +1859,10 @@ impl Engine {
             sculpt_json,
             uv_json,
             paint_json,
+            pbr_json,
+            light_obj_json,
+            env_json,
+            pp_json,
             self.shading as i32,
             self.tool as i32,
             self.axis as i32,

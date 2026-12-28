@@ -161,7 +161,7 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_onSurfaceCreated(
         match Renderer::new() {
             Ok(r) => {
                 app.renderer = Some(r);
-                log_info("Rust Renderer v0.9.0 ready");
+                log_info("Rust Renderer v1.1.0 ready");
             }
             Err(e) => {
                 log_error(&format!("Renderer init error: {e}"));
@@ -1467,4 +1467,206 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_getStateJson(
 ) -> JString {
     let json = with_app("{}".to_string(), |app| app.engine.state_json(app.fps));
     unsafe { new_jstring(env, &json) }
+}
+
+// --- Phase 9 (v1.0) PBR, Material Slots, Shader Graph, Textures & Phase 10 (v1.1) Lights/Env/Post ---
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_setMaterialPbr(
+    _env: JNIEnv,
+    _cls: JClass,
+    er: JFloat,
+    eg: JFloat,
+    eb: JFloat,
+    eStr: JFloat,
+    ao: JFloat,
+    normStr: JFloat,
+    alpha: JFloat,
+    alphaMode: JInt,
+    cutoff: JFloat,
+    procKind: JInt,
+    procScale: JFloat,
+    r2: JFloat,
+    g2: JFloat,
+    b2: JFloat,
+) {
+    with_app((), |app| {
+        app.engine.set_material_pbr(
+            [er, eg, eb], eStr, ao, normStr, alpha, alphaMode, cutoff,
+            procKind, procScale, [r2, g2, b2],
+        );
+    });
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_applyMaterialPreset(
+    env: JNIEnv,
+    _cls: JClass,
+    presetId: JInt,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let res = app.engine.apply_material_preset(presetId);
+        result_to_msg(&mut app.engine, res)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_materialSlotAction(
+    env: JNIEnv,
+    _cls: JClass,
+    action: JInt,
+    name: JString,
+) -> JString {
+    let s = unsafe { get_string(env, name) };
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let res = app.engine.material_slot_action(action, &s);
+        result_to_msg(&mut app.engine, res)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_setShaderGraphPreset(
+    env: JNIEnv,
+    _cls: JClass,
+    presetId: JInt,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let res = app.engine.set_shader_graph_preset(presetId);
+        result_to_msg(&mut app.engine, res)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_getShaderGraphJson(
+    env: JNIEnv,
+    _cls: JClass,
+) -> JString {
+    let json = with_app("{}".to_string(), |app| app.engine.shader_graph_json());
+    unsafe { new_jstring(env, &json) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_loadImageTexture(
+    env: JNIEnv,
+    _cls: JClass,
+    slot: JInt,
+    width: JInt,
+    height: JInt,
+    rgba: JByteArray,
+) -> JString {
+    let data = unsafe { get_byte_array(env, rgba) };
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let res = app.engine.load_image_texture_rgba(
+            slot,
+            width.max(0) as u32,
+            height.max(0) as u32,
+            data,
+        );
+        result_to_msg(&mut app.engine, res)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_loadHdrEnv(
+    env: JNIEnv,
+    _cls: JClass,
+    bytes: JByteArray,
+) -> JString {
+    let data = unsafe { get_byte_array(env, bytes) };
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let res = app.engine.load_hdr_env_bytes(&data);
+        result_to_msg(&mut app.engine, res)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_addLight(
+    env: JNIEnv,
+    _cls: JClass,
+    kind: JInt,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let res = app.engine.add_light_object(kind);
+        result_to_msg(&mut app.engine, res)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_updateActiveLight(
+    env: JNIEnv,
+    _cls: JClass,
+    r: JFloat,
+    g: JFloat,
+    b: JFloat,
+    intensity: JFloat,
+    range: JFloat,
+    spotDeg: JFloat,
+    areaSize: JFloat,
+    castShadows: JBoolean,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let res = app.engine.update_active_light(
+            [r, g, b], intensity, range, spotDeg, areaSize, castShadows != 0,
+        );
+        result_to_msg(&mut app.engine, res)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_setEnvSettings(
+    _env: JNIEnv,
+    _cls: JClass,
+    envMode: JInt,
+    sunElev: JFloat,
+    sunAzim: JFloat,
+    turbidity: JFloat,
+    exposure: JFloat,
+) {
+    with_app((), |app| {
+        app.engine.set_env_settings(envMode, sunElev, sunAzim, turbidity, exposure);
+    });
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_setPostProcess(
+    _env: JNIEnv,
+    _cls: JClass,
+    shadowOn: JBoolean,
+    shadowRes: JInt,
+    shadowCatcher: JBoolean,
+    toneMap: JInt,
+    exposure: JFloat,
+    bloomOn: JBoolean,
+    bloomStr: JFloat,
+    ssaoOn: JBoolean,
+    ssaoStr: JFloat,
+    vignette: JFloat,
+    fxaa: JBoolean,
+    cbR: JFloat,
+    cbG: JFloat,
+    cbB: JFloat,
+) {
+    with_app((), |app| {
+        app.engine.set_post_process(
+            shadowOn != 0,
+            shadowRes.max(512) as u32,
+            shadowCatcher != 0,
+            toneMap,
+            exposure,
+            bloomOn != 0,
+            bloomStr,
+            ssaoOn != 0,
+            ssaoStr,
+            vignette,
+            fxaa != 0,
+            [cbR, cbG, cbB],
+        );
+    });
 }

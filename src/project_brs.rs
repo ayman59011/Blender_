@@ -18,7 +18,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 const MAGIC: &[u8; 4] = b"BRS1";
-const FORMAT_VERSION: u16 = 4;
+const FORMAT_VERSION: u16 = 5;
 const FLAG_COMPRESSED: u16 = 1;
 const MAX_UNCOMPRESSED_BYTES: usize = 128 * 1024 * 1024;
 const MAX_LZ_DIST: usize = 32767;
@@ -150,6 +150,9 @@ impl Writer {
     fn u8(&mut self, v: u8) {
         self.buf.push(v);
     }
+    fn u16(&mut self, v: u16) {
+        self.buf.extend_from_slice(&v.to_le_bytes());
+    }
     fn bool(&mut self, v: bool) {
         self.buf.push(u8::from(v));
     }
@@ -172,6 +175,37 @@ impl Writer {
         self.u32(b.len() as u32);
         self.buf.extend_from_slice(b);
     }
+}
+
+fn write_pbr_fields(w: &mut Writer, m: &Material) {
+    w.f32(m.emission[0]);
+    w.f32(m.emission[1]);
+    w.f32(m.emission[2]);
+    w.f32(m.emission_strength);
+    w.f32(m.ao_strength);
+    w.f32(m.normal_strength);
+    w.f32(m.alpha);
+    w.u8(m.alpha_mode as u8);
+    w.f32(m.alpha_cutoff);
+    w.u8(m.proc_kind as u8);
+    w.f32(m.proc_scale);
+    w.f32(m.proc_color2[0]);
+    w.f32(m.proc_color2[1]);
+    w.f32(m.proc_color2[2]);
+}
+
+fn read_pbr_fields(r: &mut Reader<'_>, m: &mut Material) -> Result<(), String> {
+    m.emission = [r.f32()?, r.f32()?, r.f32()?];
+    m.emission_strength = r.f32()?.clamp(0.0, 5.0);
+    m.ao_strength = r.f32()?.clamp(0.0, 1.0);
+    m.normal_strength = r.f32()?.clamp(0.0, 2.0);
+    m.alpha = r.f32()?.clamp(0.05, 1.0);
+    m.alpha_mode = crate::pbr::AlphaMode::from_i32(r.u8()? as i32);
+    m.alpha_cutoff = r.f32()?.clamp(0.01, 0.99);
+    m.proc_kind = crate::pbr::ProceduralKind::from_i32(r.u8()? as i32);
+    m.proc_scale = r.f32()?.clamp(1.0, 48.0);
+    m.proc_color2 = [r.f32()?, r.f32()?, r.f32()?];
+    Ok(())
 }
 
 struct Reader<'a> {
@@ -197,6 +231,10 @@ impl<'a> Reader<'a> {
     }
     fn u8(&mut self) -> Result<u8, String> {
         Ok(self.take(1)?[0])
+    }
+    fn u16(&mut self) -> Result<u16, String> {
+        let s = self.take(2)?;
+        Ok(u16::from_le_bytes([s[0], s[1]]))
     }
     fn bool(&mut self) -> Result<bool, String> {
         Ok(self.u8()? != 0)
@@ -395,6 +433,39 @@ pub fn save_project(engine: &Engine) -> Vec<u8> {
         } else {
             w.bool(false);
         }
+        // v5: extended PBR material, slots, face assignments, shader preset, light
+        write_pbr_fields(&mut w, &obj.material);
+        w.u8(obj.shader_preset);
+        w.u32(obj.active_mat_slot as u32);
+        w.u32(obj.material_slots.len() as u32);
+        for slot in &obj.material_slots {
+            w.str(&slot.name);
+            w.f32(slot.mat.base_color[0]);
+            w.f32(slot.mat.base_color[1]);
+            w.f32(slot.mat.base_color[2]);
+            w.f32(slot.mat.metallic);
+            w.f32(slot.mat.roughness);
+            write_pbr_fields(&mut w, &slot.mat);
+            w.u8(slot.shader_preset);
+        }
+        w.u32(obj.face_materials.len() as u32);
+        for &fm in &obj.face_materials {
+            w.u16(fm);
+        }
+        if let Some(ref l) = obj.light {
+            w.bool(true);
+            w.u8(l.kind as u8);
+            w.f32(l.color[0]);
+            w.f32(l.color[1]);
+            w.f32(l.color[2]);
+            w.f32(l.intensity);
+            w.f32(l.range);
+            w.f32(l.spot_angle_deg);
+            w.f32(l.area_size);
+            w.bool(l.cast_shadows);
+        } else {
+            w.bool(false);
+        }
     }
 
     // 6. Selection
@@ -403,6 +474,28 @@ pub fn save_project(engine: &Engine) -> Vec<u8> {
     for &id in &engine.scene.selected_ids {
         w.u32(id);
     }
+
+    // 7. v5 Scene Environment & Post-Processing
+    w.u8(engine.env.env_mode as u8);
+    w.f32(engine.env.sky.sun_elevation_deg);
+    w.f32(engine.env.sky.sun_azimuth_deg);
+    w.f32(engine.env.sky.turbidity);
+    w.f32(engine.env.sky.exposure);
+    let pp = &engine.env.pp;
+    w.bool(pp.shadow_enabled);
+    w.u32(pp.shadow_res);
+    w.bool(pp.shadow_catcher);
+    w.u8(pp.tone_map as u8);
+    w.f32(pp.exposure);
+    w.bool(pp.bloom_enabled);
+    w.f32(pp.bloom_strength);
+    w.bool(pp.ssao_enabled);
+    w.f32(pp.ssao_strength);
+    w.f32(pp.vignette_strength);
+    w.bool(pp.fxaa_enabled);
+    w.f32(pp.color_balance[0]);
+    w.f32(pp.color_balance[1]);
+    w.f32(pp.color_balance[2]);
 
     let raw = w.buf;
     let checksum = fnv1a_32(&raw);
@@ -692,6 +785,69 @@ pub fn load_project(engine: &mut Engine, bytes: &[u8]) -> Result<String, String>
         } else {
             (std::collections::HashSet::new(), 0, Vec::new(), Vec::new(), None)
         };
+        let mut mat = Material {
+            base_color,
+            metallic: metallic.clamp(0.0, 1.0),
+            roughness: roughness.clamp(0.05, 1.0),
+            ..Material::default()
+        };
+        let (shader_preset, active_mat_slot, material_slots, face_materials, light) = if version >= 5 {
+            read_pbr_fields(&mut r, &mut mat)?;
+            let sp = r.u8()?;
+            let active_slot = r.u32()? as usize;
+            let slot_cnt = r.u32()? as usize;
+            if slot_cnt > 64 {
+                return Err("BRS material slot count exceeds limit".to_string());
+            }
+            let mut slots = Vec::with_capacity(slot_cnt);
+            for _ in 0..slot_cnt {
+                let sname = r.str()?;
+                let mut sm = Material {
+                    base_color: [r.f32()?, r.f32()?, r.f32()?],
+                    metallic: r.f32()?.clamp(0.0, 1.0),
+                    roughness: r.f32()?.clamp(0.05, 1.0),
+                    ..Material::default()
+                };
+                read_pbr_fields(&mut r, &mut sm)?;
+                let ssp = r.u8()?;
+                slots.push(crate::pbr::MaterialSlot {
+                    name: sname,
+                    mat: sm,
+                    shader_preset: ssp,
+                });
+            }
+            let fm_cnt = r.u32()? as usize;
+            if fm_cnt > 2_000_000 {
+                return Err("BRS face material count exceeds limit".to_string());
+            }
+            let mut fms = Vec::with_capacity(fm_cnt);
+            for _ in 0..fm_cnt {
+                fms.push(r.u16()?);
+            }
+            let light = if r.bool()? {
+                let kind = crate::lights_env::LightKind::from_i32(r.u8()? as i32);
+                let color = [r.f32()?, r.f32()?, r.f32()?];
+                let intensity = r.f32()?.clamp(0.0, 60.0);
+                let range = r.f32()?.clamp(1.0, 100.0);
+                let spot_angle_deg = r.f32()?.clamp(5.0, 88.0);
+                let area_size = r.f32()?.clamp(0.2, 12.0);
+                let cast_shadows = r.bool()?;
+                Some(crate::lights_env::LightData {
+                    kind,
+                    color,
+                    intensity,
+                    range,
+                    spot_angle_deg,
+                    area_size,
+                    cast_shadows,
+                })
+            } else {
+                None
+            };
+            (sp, active_slot.min(slots.len().saturating_sub(1)), slots, fms, light)
+        } else {
+            (0u8, 0usize, Vec::new(), Vec::new(), None)
+        };
         objects.push(SceneObject {
             id,
             name,
@@ -703,11 +859,7 @@ pub fn load_project(engine: &mut Engine, bytes: &[u8]) -> Result<String, String>
                 rotation,
                 scale,
             },
-            material: Material {
-                base_color,
-                metallic: metallic.clamp(0.0, 1.0),
-                roughness: roughness.clamp(0.05, 1.0),
-            },
+            material: mat,
             visible,
             locked,
             parent_id: if parent_raw >= 0 {
@@ -722,6 +874,13 @@ pub fn load_project(engine: &mut Engine, bytes: &[u8]) -> Result<String, String>
             active_uv,
             vertex_colors,
             paint_tex,
+            material_slots,
+            active_mat_slot,
+            face_materials,
+            pbr_tex: None,
+            normal_tex: None,
+            shader_preset,
+            light,
         });
         next_id = next_id.max(id.saturating_add(1));
     }
@@ -759,6 +918,31 @@ pub fn load_project(engine: &mut Engine, bytes: &[u8]) -> Result<String, String>
         selected_ids.last().copied()
     };
 
+    // 7. v5 Scene Environment & Post-Processing
+    let loaded_env = if version >= 5 {
+        let mut e = crate::lights_env::EnvState::default();
+        e.env_mode = crate::lights_env::EnvMode::from_i32(r.u8()? as i32);
+        e.sky.sun_elevation_deg = r.f32()?.clamp(-10.0, 89.0);
+        e.sky.sun_azimuth_deg = r.f32()?.rem_euclid(360.0);
+        e.sky.turbidity = r.f32()?.clamp(1.0, 10.0);
+        e.sky.exposure = r.f32()?.clamp(0.2, 4.0);
+        e.pp.shadow_enabled = r.bool()?;
+        e.pp.shadow_res = r.u32()?.clamp(512, 2048);
+        e.pp.shadow_catcher = r.bool()?;
+        e.pp.tone_map = crate::lights_env::ToneMapMode::from_i32(r.u8()? as i32);
+        e.pp.exposure = r.f32()?.clamp(0.2, 4.0);
+        e.pp.bloom_enabled = r.bool()?;
+        e.pp.bloom_strength = r.f32()?.clamp(0.0, 1.5);
+        e.pp.ssao_enabled = r.bool()?;
+        e.pp.ssao_strength = r.f32()?.clamp(0.0, 1.5);
+        e.pp.vignette_strength = r.f32()?.clamp(0.0, 1.0);
+        e.pp.fxaa_enabled = r.bool()?;
+        e.pp.color_balance = [r.f32()?, r.f32()?, r.f32()?];
+        e
+    } else {
+        crate::lights_env::EnvState::default()
+    };
+
     // Commit loaded state atomically
     engine.scene.objects = objects;
     engine.scene.collections = collections;
@@ -784,6 +968,10 @@ pub fn load_project(engine: &mut Engine, bytes: &[u8]) -> Result<String, String>
     engine.transform_space = transform_space;
     engine.snap = snap;
     engine.cursor_pos = cursor_pos;
+    engine.env = loaded_env;
+    if let Some(sel) = engine.scene.selected() {
+        engine.shader_graph = crate::pbr::ShaderGraph::from_preset(sel.shader_preset);
+    }
     let max_mod = engine
         .scene
         .objects

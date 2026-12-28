@@ -4,6 +4,8 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.database.Cursor;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -39,6 +41,7 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 
@@ -47,6 +50,9 @@ public class MainActivity extends Activity {
     private static final int REQ_EXPORT_OBJ = 1002;
     private static final int REQ_SAVE_BRS = 1003;
     private static final int REQ_OPEN_BRS = 1004;
+    private static final int REQ_IMPORT_TEX = 1005;
+    private static final int REQ_IMPORT_NORM = 1006;
+    private static final int REQ_IMPORT_HDR = 1007;
 
     private static final int COL_PANEL = 0xDC222428;
     private static final int COL_PANEL_BORDER = 0xFF3A3E46;
@@ -118,6 +124,36 @@ public class MainActivity extends Activity {
     private SeekBar paintRadiusBar;
     private SeekBar paintStrengthBar;
     private CheckBox paintPressureBox;
+
+    // v1.0 PBR & Shader Graph + v1.1 Lights/Env/Post-Process
+    private LinearLayout shaderOverlayPanel;
+    private ShaderGraphView shaderGraphView;
+    private TextView shdToggleBtn;
+    private LinearLayout pbrSection;
+    private LinearLayout lightsEnvSection;
+    private LinearLayout activeLightSection;
+    private TextView matSlotBadge;
+    private TextView envStatsBadge;
+    private final TextView[] procBtns = new TextView[7];
+    private final TextView[] alphaModeBtns = new TextView[3];
+    private final TextView[] envModeBtns = new TextView[4];
+    private final TextView[] toneModeBtns = new TextView[3];
+    private final TextView[] shadowResBtns = new TextView[3];
+    private SeekBar pbrEmBar, pbrAlphaBar, pbrNormBar;
+    private SeekBar lightIntBar, sunElevBar, sunAzimBar, expBar;
+    private CheckBox shadowOnBox, catcherBox, bloomBox, ssaoBox, fxaaBox;
+
+    private float[] curPbrEm = new float[]{1f, 0.45f, 0.15f};
+    private float curPbrEmStr = 0f, curPbrAo = 1f, curPbrNormStr = 0f, curPbrAlpha = 1f, curPbrCutoff = 0.5f, curPbrProcScale = 6f;
+    private int curPbrAlphaMode = 0, curPbrProc = 0, curShaderPreset = 0;
+    private float[] curPbrC2 = new float[]{0.20f, 0.24f, 0.30f};
+    private boolean curIsLight = false, curLightShadows = true;
+    private float[] curLightColor = new float[]{1f, 0.95f, 0.85f};
+    private float curLightIntensity = 8f, curLightRange = 14f, curSpotDeg = 36f, curAreaSize = 2.2f;
+    private int curEnvMode = 0, curShadowRes = 1024, curToneMap = 1;
+    private float curSunElev = 34f, curSunAzim = 42f, curTurbidity = 2.4f, curSkyExp = 1.0f;
+    private boolean curShadowOn = true, curCatcher = false, curBloomOn = false, curSsaoOn = false, curFxaaOn = true;
+    private float curPpExp = 1.05f, curBloomStr = 0.35f, curSsaoStr = 0.45f, curVig = 0.22f;
     private boolean curUvChecker = false;
     private float[] curPaintColor = new float[]{0.95f, 0.42f, 0.14f};
     private float curPaintRadius = 0.45f;
@@ -268,6 +304,11 @@ public class MainActivity extends Activity {
         uvOverlayPanel = buildUvEditorPanel();
         uvOverlayPanel.setVisibility(View.GONE);
         root.addView(uvOverlayPanel);
+
+        // 6c. Floating 2D Shader Node Graph window (v1.0)
+        shaderOverlayPanel = buildShaderGraphPanel();
+        shaderOverlayPanel.setVisibility(View.GONE);
+        root.addView(shaderOverlayPanel);
 
         // 7. Radial Pie Menu overlay (long-press viewport)
         pieMenu = new PieMenuView(this);
@@ -518,6 +559,16 @@ public class MainActivity extends Activity {
             if (show) refreshUvEditor();
         });
         row.addView(uvToggleBtn);
+
+        shdToggleBtn = chipButton(Strings.shdBtn(), COL_BTN, 0xFFF5A623);
+        shdToggleBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        shdToggleBtn.setOnClickListener(v -> {
+            boolean show = shaderOverlayPanel.getVisibility() != View.VISIBLE;
+            shaderOverlayPanel.setVisibility(show ? View.VISIBLE : View.GONE);
+            highlightChip(shdToggleBtn, show);
+            if (show) refreshShaderGraph();
+        });
+        row.addView(shdToggleBtn);
 
         addDivider(row, true);
 
@@ -1375,6 +1426,263 @@ public class MainActivity extends Activity {
                 runResultAndSync(() -> NativeBridge.bakeTexture(idx, 128)), 0xFF3E2E4A));
         content.addView(paintSection);
 
+        // --- PHASE 9 (v1.0): PBR, PROCEDURAL, SLOTS & TEXTURES ---
+        pbrSection = new LinearLayout(this);
+        pbrSection.setOrientation(LinearLayout.VERTICAL);
+        pbrSection.addView(sectionHeader(Strings.secPbr()));
+
+        matSlotBadge = new TextView(this);
+        matSlotBadge.setTextColor(0xFFF5C16C);
+        matSlotBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.2f);
+        matSlotBadge.setTypeface(Typeface.MONOSPACE);
+        matSlotBadge.setPadding(dp(6), dp(2), dp(6), dp(4));
+        pbrSection.addView(matSlotBadge);
+
+        pbrSection.addView(buttonGrid(Strings.matPresets(), 4, idx -> {
+            runResultAndSync(() -> NativeBridge.applyMaterialPreset(idx));
+            refreshShaderGraph();
+        }, 0xFF303846));
+
+        String[] slotOps = {"+ Slot", "Next", "Del", "Assign"};
+        pbrSection.addView(buttonGrid(slotOps, 4, idx -> {
+            runResultAndSync(() -> NativeBridge.materialSlotAction(idx, ""));
+            refreshShaderGraph();
+        }, 0xFF3B352B));
+
+        String[] pNames = Strings.pbrProcNames();
+        LinearLayout procRow1 = new LinearLayout(this);
+        LinearLayout procRow2 = new LinearLayout(this);
+        for (int i = 0; i < pNames.length; i++) {
+            final int pk = i;
+            TextView pb = miniChip(pNames[i], COL_BTN, COL_TEXT);
+            pb.setOnClickListener(v -> { curPbrProc = pk; pushPbrSettings(); syncState(); });
+            procBtns[i] = pb;
+            (i < 4 ? procRow1 : procRow2).addView(pb, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        }
+        pbrSection.addView(procRow1);
+        pbrSection.addView(procRow2);
+
+        String[] aNames = Strings.pbrAlphaModes();
+        LinearLayout alphaRow = new LinearLayout(this);
+        for (int i = 0; i < aNames.length; i++) {
+            final int am = i;
+            TextView ab = miniChip(aNames[i], COL_BTN, COL_TEXT);
+            ab.setOnClickListener(v -> { curPbrAlphaMode = am; pushPbrSettings(); syncState(); });
+            alphaModeBtns[i] = ab;
+            alphaRow.addView(ab, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        }
+        pbrSection.addView(alphaRow);
+
+        pbrSection.addView(smallLabel(Strings.emissionStr()));
+        pbrEmBar = new SeekBar(this);
+        pbrEmBar.setMax(50);
+        pbrEmBar.setProgress(0);
+        pbrEmBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar s, int p, boolean u) {
+                if (!u || updatingSliders) return;
+                curPbrEmStr = p / 10f;
+                pushPbrSettings();
+            }
+            public void onStartTrackingTouch(SeekBar s) {}
+            public void onStopTrackingTouch(SeekBar s) {}
+        });
+        pbrSection.addView(pbrEmBar);
+
+        pbrSection.addView(smallLabel(Strings.alphaLabel()));
+        pbrAlphaBar = new SeekBar(this);
+        pbrAlphaBar.setMax(100);
+        pbrAlphaBar.setProgress(100);
+        pbrAlphaBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar s, int p, boolean u) {
+                if (!u || updatingSliders) return;
+                curPbrAlpha = Math.max(0.05f, p / 100f);
+                pushPbrSettings();
+            }
+            public void onStartTrackingTouch(SeekBar s) {}
+            public void onStopTrackingTouch(SeekBar s) {}
+        });
+        pbrSection.addView(pbrAlphaBar);
+
+        pbrSection.addView(smallLabel(Strings.normStrLabel()));
+        pbrNormBar = new SeekBar(this);
+        pbrNormBar.setMax(20);
+        pbrNormBar.setProgress(0);
+        pbrNormBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar s, int p, boolean u) {
+                if (!u || updatingSliders) return;
+                curPbrNormStr = p / 10f;
+                pushPbrSettings();
+            }
+            public void onStartTrackingTouch(SeekBar s) {}
+            public void onStopTrackingTouch(SeekBar s) {}
+        });
+        pbrSection.addView(pbrNormBar);
+
+        LinearLayout texPickRow = new LinearLayout(this);
+        TextView baseTexBtn = chipButton(Strings.importBaseTex(), 0xFF2B4B6B, Color.WHITE);
+        baseTexBtn.setOnClickListener(v -> launchImagePicker(REQ_IMPORT_TEX));
+        TextView normTexBtn = chipButton(Strings.importNormTex(), 0xFF4A3B6B, Color.WHITE);
+        normTexBtn.setOnClickListener(v -> launchImagePicker(REQ_IMPORT_NORM));
+        texPickRow.addView(baseTexBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        texPickRow.addView(normTexBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        pbrSection.addView(texPickRow);
+        content.addView(pbrSection);
+
+        // --- PHASE 10 (v1.1): LIGHTS, SKY/HDRI IBL & POST-PROCESSING ---
+        lightsEnvSection = new LinearLayout(this);
+        lightsEnvSection.setOrientation(LinearLayout.VERTICAL);
+        lightsEnvSection.addView(sectionHeader(Strings.secLightsEnv()));
+
+        lightsEnvSection.addView(buttonGrid(Strings.lightKinds(), 4, idx ->
+                runResultAndSync(() -> NativeBridge.addLight(idx)), 0xFF4A4224));
+
+        activeLightSection = new LinearLayout(this);
+        activeLightSection.setOrientation(LinearLayout.VERTICAL);
+        activeLightSection.setVisibility(View.GONE);
+        activeLightSection.addView(smallLabel("Light Intensity"));
+        lightIntBar = new SeekBar(this);
+        lightIntBar.setMax(40);
+        lightIntBar.setProgress(8);
+        lightIntBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar s, int p, boolean u) {
+                if (!u || updatingSliders) return;
+                curLightIntensity = p * 0.5f;
+                glView.queueRenderAction(() -> NativeBridge.updateActiveLight(
+                        curLightColor[0], curLightColor[1], curLightColor[2],
+                        curLightIntensity, curLightRange, curSpotDeg, curAreaSize, curLightShadows));
+            }
+            public void onStartTrackingTouch(SeekBar s) {}
+            public void onStopTrackingTouch(SeekBar s) {}
+        });
+        activeLightSection.addView(lightIntBar);
+        lightsEnvSection.addView(activeLightSection);
+
+        envStatsBadge = new TextView(this);
+        envStatsBadge.setTextColor(COL_CYAN);
+        envStatsBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
+        envStatsBadge.setTypeface(Typeface.MONOSPACE);
+        envStatsBadge.setPadding(dp(6), dp(2), dp(6), dp(2));
+        lightsEnvSection.addView(envStatsBadge);
+
+        String[] eModes = Strings.envModes();
+        LinearLayout envRow = new LinearLayout(this);
+        for (int i = 0; i < eModes.length; i++) {
+            final int em = i;
+            TextView eb = miniChip(eModes[i], COL_BTN, COL_TEXT);
+            eb.setOnClickListener(v -> { curEnvMode = em; pushEnvSettings(); syncState(); });
+            envModeBtns[i] = eb;
+            envRow.addView(eb, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        }
+        lightsEnvSection.addView(envRow);
+
+        TextView hdrBtn = fullWidthButton(Strings.importHdr(), 0xFF28485C, 0xFFD9F3FF);
+        hdrBtn.setOnClickListener(v -> launchHdrPicker());
+        lightsEnvSection.addView(hdrBtn);
+
+        lightsEnvSection.addView(smallLabel(Strings.sunElevLabel()));
+        sunElevBar = new SeekBar(this);
+        sunElevBar.setMax(90);
+        sunElevBar.setProgress(34);
+        sunElevBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar s, int p, boolean u) {
+                if (!u || updatingSliders) return;
+                curSunElev = p;
+                pushEnvSettings();
+            }
+            public void onStartTrackingTouch(SeekBar s) {}
+            public void onStopTrackingTouch(SeekBar s) {}
+        });
+        lightsEnvSection.addView(sunElevBar);
+
+        lightsEnvSection.addView(smallLabel(Strings.sunAzimLabel()));
+        sunAzimBar = new SeekBar(this);
+        sunAzimBar.setMax(360);
+        sunAzimBar.setProgress(42);
+        sunAzimBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar s, int p, boolean u) {
+                if (!u || updatingSliders) return;
+                curSunAzim = p;
+                pushEnvSettings();
+            }
+            public void onStartTrackingTouch(SeekBar s) {}
+            public void onStopTrackingTouch(SeekBar s) {}
+        });
+        lightsEnvSection.addView(sunAzimBar);
+
+        String[] sRes = {"512", "1024", "2048"};
+        LinearLayout sResRow = new LinearLayout(this);
+        for (int i = 0; i < 3; i++) {
+            final int res = (i == 0) ? 512 : (i == 1 ? 1024 : 2048);
+            TextView rb = miniChip("SH " + sRes[i], COL_BTN, COL_TEXT);
+            rb.setOnClickListener(v -> { curShadowRes = res; pushPostProcess(); syncState(); });
+            shadowResBtns[i] = rb;
+            sResRow.addView(rb, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        }
+        lightsEnvSection.addView(sResRow);
+
+        shadowOnBox = new CheckBox(this);
+        shadowOnBox.setText("Soft Shadows (PCF)");
+        shadowOnBox.setTextColor(COL_TEXT);
+        shadowOnBox.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.2f);
+        shadowOnBox.setOnClickListener(v -> { curShadowOn = shadowOnBox.isChecked(); pushPostProcess(); syncState(); });
+        lightsEnvSection.addView(shadowOnBox);
+
+        catcherBox = new CheckBox(this);
+        catcherBox.setText(Strings.shadowCatcher());
+        catcherBox.setTextColor(COL_TEXT);
+        catcherBox.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.2f);
+        catcherBox.setOnClickListener(v -> { curCatcher = catcherBox.isChecked(); pushPostProcess(); syncState(); });
+        lightsEnvSection.addView(catcherBox);
+
+        String[] tModes = Strings.toneModes();
+        LinearLayout toneRow = new LinearLayout(this);
+        for (int i = 0; i < tModes.length; i++) {
+            final int tm = i;
+            TextView tb = miniChip(tModes[i], COL_BTN, COL_TEXT);
+            tb.setOnClickListener(v -> { curToneMap = tm; pushPostProcess(); syncState(); });
+            toneModeBtns[i] = tb;
+            toneRow.addView(tb, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        }
+        lightsEnvSection.addView(toneRow);
+
+        lightsEnvSection.addView(smallLabel(Strings.exposureLabel()));
+        expBar = new SeekBar(this);
+        expBar.setMax(30);
+        expBar.setProgress(10);
+        expBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar s, int p, boolean u) {
+                if (!u || updatingSliders) return;
+                curPpExp = Math.max(0.2f, p / 10f);
+                pushPostProcess();
+            }
+            public void onStartTrackingTouch(SeekBar s) {}
+            public void onStopTrackingTouch(SeekBar s) {}
+        });
+        lightsEnvSection.addView(expBar);
+
+        LinearLayout fxRow = new LinearLayout(this);
+        bloomBox = new CheckBox(this);
+        bloomBox.setText("Bloom");
+        bloomBox.setTextColor(COL_TEXT);
+        bloomBox.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.8f);
+        bloomBox.setOnClickListener(v -> { curBloomOn = bloomBox.isChecked(); pushPostProcess(); syncState(); });
+        ssaoBox = new CheckBox(this);
+        ssaoBox.setText("SSAO");
+        ssaoBox.setTextColor(COL_TEXT);
+        ssaoBox.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.8f);
+        ssaoBox.setOnClickListener(v -> { curSsaoOn = ssaoBox.isChecked(); pushPostProcess(); syncState(); });
+        fxaaBox = new CheckBox(this);
+        fxaaBox.setText("FXAA");
+        fxaaBox.setTextColor(COL_TEXT);
+        fxaaBox.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.8f);
+        fxaaBox.setOnClickListener(v -> { curFxaaOn = fxaaBox.isChecked(); pushPostProcess(); syncState(); });
+        fxRow.addView(bloomBox, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        fxRow.addView(ssaoBox, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        fxRow.addView(fxaaBox, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        lightsEnvSection.addView(fxRow);
+
+        content.addView(lightsEnvSection);
+
         // --- MATERIAL ---
         content.addView(sectionHeader(Strings.secMaterial()));
         LinearLayout swatchRow1 = new LinearLayout(this);
@@ -1622,6 +1930,96 @@ public class MainActivity extends Activity {
             if (paintRadiusBar != null) paintRadiusBar.setProgress(Math.max(0, Math.min(29, Math.round((curPaintRadius - 0.1f) * 10f))));
             if (paintStrengthBar != null) paintStrengthBar.setProgress(Math.max(2, Math.min(100, Math.round(curPaintStrength * 100f))));
             if (paintPressureBox != null) paintPressureBox.setChecked(curPaintPressure);
+            updatingSliders = false;
+
+            JSONObject pbrObj = s.optJSONObject("pbr");
+            if (pbrObj != null) {
+                curPbrEmStr = (float) pbrObj.optDouble("emStr", 0.0);
+                curPbrAo = (float) pbrObj.optDouble("ao", 1.0);
+                curPbrNormStr = (float) pbrObj.optDouble("normStr", 0.0);
+                curPbrAlpha = (float) pbrObj.optDouble("alpha", 1.0);
+                curPbrAlphaMode = pbrObj.optInt("alphaMode", 0);
+                curPbrCutoff = (float) pbrObj.optDouble("cutoff", 0.5);
+                curPbrProc = pbrObj.optInt("proc", 0);
+                curPbrProcScale = (float) pbrObj.optDouble("procScale", 6.0);
+                curShaderPreset = pbrObj.optInt("shader", 0);
+                JSONArray c2 = pbrObj.optJSONArray("c2");
+                if (c2 != null && c2.length() == 3) {
+                    curPbrC2 = new float[]{(float) c2.optDouble(0), (float) c2.optDouble(1), (float) c2.optDouble(2)};
+                }
+                if (matSlotBadge != null) {
+                    matSlotBadge.setText(String.format(Locale.US, "%s (%d/%d) | Tex:%s Nrm:%s",
+                            pbrObj.optString("slotName", "Mat.000"),
+                            pbrObj.optInt("slotIdx", 0) + 1,
+                            pbrObj.optInt("slotCnt", 1),
+                            pbrObj.optBoolean("hasBaseTex", false) ? "Y" : "-",
+                            pbrObj.optBoolean("hasNormTex", false) ? "Y" : "-"));
+                }
+            }
+            JSONObject lo = s.optJSONObject("lightObj");
+            if (lo != null) {
+                curIsLight = lo.optBoolean("isLight", false);
+                if (activeLightSection != null) activeLightSection.setVisibility(curIsLight ? View.VISIBLE : View.GONE);
+                if (curIsLight) {
+                    curLightIntensity = (float) lo.optDouble("intensity", 8.0);
+                    curLightRange = (float) lo.optDouble("range", 14.0);
+                    curSpotDeg = (float) lo.optDouble("spotDeg", 36.0);
+                    curAreaSize = (float) lo.optDouble("areaSize", 2.2);
+                    curLightShadows = lo.optBoolean("shadows", true);
+                    JSONArray lc = lo.optJSONArray("color");
+                    if (lc != null && lc.length() == 3) {
+                        curLightColor = new float[]{(float) lc.optDouble(0), (float) lc.optDouble(1), (float) lc.optDouble(2)};
+                    }
+                }
+            }
+            JSONObject eo = s.optJSONObject("env");
+            if (eo != null) {
+                curEnvMode = eo.optInt("mode", 0);
+                curSunElev = (float) eo.optDouble("elev", 34.0);
+                curSunAzim = (float) eo.optDouble("azim", 42.0);
+                curTurbidity = (float) eo.optDouble("turb", 2.4);
+                curSkyExp = (float) eo.optDouble("exp", 1.0);
+                if (envStatsBadge != null) {
+                    envStatsBadge.setText(String.format(Locale.US, "Env:%s | HDR:%s | SH:%d",
+                            Strings.envModes()[Math.max(0, Math.min(3, curEnvMode))],
+                            eo.optBoolean("hasHdr", false) ? "OK" : "-",
+                            curShadowRes));
+                }
+            }
+            JSONObject ppo = s.optJSONObject("pp");
+            if (ppo != null) {
+                curShadowOn = ppo.optBoolean("shadows", true);
+                curShadowRes = ppo.optInt("shadowRes", 1024);
+                curCatcher = ppo.optBoolean("catcher", false);
+                curToneMap = ppo.optInt("toneMap", 1);
+                curPpExp = (float) ppo.optDouble("exp", 1.05);
+                curBloomOn = ppo.optBoolean("bloom", false);
+                curBloomStr = (float) ppo.optDouble("bloomStr", 0.35);
+                curSsaoOn = ppo.optBoolean("ssao", false);
+                curSsaoStr = (float) ppo.optDouble("ssaoStr", 0.45);
+                curVig = (float) ppo.optDouble("vig", 0.22);
+                curFxaaOn = ppo.optBoolean("fxaa", true);
+            }
+            updatingSliders = true;
+            for (int i = 0; i < procBtns.length; i++) if (procBtns[i] != null) highlightChip(procBtns[i], i == curPbrProc);
+            for (int i = 0; i < alphaModeBtns.length; i++) if (alphaModeBtns[i] != null) highlightChip(alphaModeBtns[i], i == curPbrAlphaMode);
+            for (int i = 0; i < envModeBtns.length; i++) if (envModeBtns[i] != null) highlightChip(envModeBtns[i], i == curEnvMode);
+            for (int i = 0; i < toneModeBtns.length; i++) if (toneModeBtns[i] != null) highlightChip(toneModeBtns[i], i == curToneMap);
+            if (shadowResBtns[0] != null) highlightChip(shadowResBtns[0], curShadowRes == 512);
+            if (shadowResBtns[1] != null) highlightChip(shadowResBtns[1], curShadowRes == 1024);
+            if (shadowResBtns[2] != null) highlightChip(shadowResBtns[2], curShadowRes == 2048);
+            if (pbrEmBar != null) pbrEmBar.setProgress(Math.max(0, Math.min(50, Math.round(curPbrEmStr * 10f))));
+            if (pbrAlphaBar != null) pbrAlphaBar.setProgress(Math.max(5, Math.min(100, Math.round(curPbrAlpha * 100f))));
+            if (pbrNormBar != null) pbrNormBar.setProgress(Math.max(0, Math.min(20, Math.round(curPbrNormStr * 10f))));
+            if (lightIntBar != null) lightIntBar.setProgress(Math.max(0, Math.min(40, Math.round(curLightIntensity * 2f))));
+            if (sunElevBar != null) sunElevBar.setProgress(Math.max(0, Math.min(90, Math.round(curSunElev))));
+            if (sunAzimBar != null) sunAzimBar.setProgress(Math.max(0, Math.min(360, Math.round(curSunAzim))));
+            if (expBar != null) expBar.setProgress(Math.max(2, Math.min(30, Math.round(curPpExp * 10f))));
+            if (shadowOnBox != null) shadowOnBox.setChecked(curShadowOn);
+            if (catcherBox != null) catcherBox.setChecked(curCatcher);
+            if (bloomBox != null) bloomBox.setChecked(curBloomOn);
+            if (ssaoBox != null) ssaoBox.setChecked(curSsaoOn);
+            if (fxaaBox != null) fxaaBox.setChecked(curFxaaOn);
             updatingSliders = false;
 
             JSONObject sc = s.optJSONObject("sculpt");
@@ -2110,6 +2508,104 @@ public class MainActivity extends Activity {
                 NativeBridge.setPaintSettings(r, g, b, rad, str, bl, al, tl, sx, sy, sz, pr));
     }
 
+    private TextView miniChip(String label, int bgColor, int textColor) {
+        TextView tv = chipButton(label, bgColor, textColor);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.6f);
+        tv.setPadding(dp(4), dp(4), dp(4), dp(4));
+        return tv;
+    }
+
+    private LinearLayout buildShaderGraphPanel() {
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setBackground(roundBox(0xEE181B22, dp(10), 0xFF5A482A));
+        panel.setPadding(dp(6), dp(6), dp(6), dp(6));
+
+        LinearLayout hdr = new LinearLayout(this);
+        hdr.setOrientation(LinearLayout.HORIZONTAL);
+        hdr.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title = new TextView(this);
+        title.setText("SHADER NODES (GLSL Cache)");
+        title.setTextColor(0xFFF5A623);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        hdr.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView close = miniChip("X", 0xFF5A2A2A, Color.WHITE);
+        close.setOnClickListener(v -> {
+            shaderOverlayPanel.setVisibility(View.GONE);
+            highlightChip(shdToggleBtn, false);
+        });
+        hdr.addView(close);
+        panel.addView(hdr);
+
+        shaderGraphView = new ShaderGraphView(this);
+        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(dp(290), dp(165));
+        glp.topMargin = dp(4);
+        glp.bottomMargin = dp(4);
+        panel.addView(shaderGraphView, glp);
+
+        panel.addView(buttonGrid(Strings.shaderPresets(), 3, idx -> {
+            curShaderPreset = idx;
+            runResultAndSync(() -> NativeBridge.setShaderGraphPreset(idx));
+            refreshShaderGraph();
+        }, 0xFF3E3122));
+
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        lp.gravity = Gravity.TOP | Gravity.START;
+        lp.leftMargin = dp(60);
+        lp.topMargin = dp(58);
+        panel.setLayoutParams(lp);
+        return panel;
+    }
+
+    private void refreshShaderGraph() {
+        if (glView == null || shaderGraphView == null) return;
+        glView.queueEvent(() -> {
+            final String json = NativeBridge.getShaderGraphJson();
+            runOnUiThread(() -> shaderGraphView.setGraphJson(json));
+        });
+    }
+
+    private void pushPbrSettings() {
+        final float er = curPbrEm[0], eg = curPbrEm[1], eb = curPbrEm[2], es = curPbrEmStr;
+        final float ao = curPbrAo, ns = curPbrNormStr, al = curPbrAlpha, co = curPbrCutoff, ps = curPbrProcScale;
+        final int am = curPbrAlphaMode, pk = curPbrProc;
+        final float r2 = curPbrC2[0], g2 = curPbrC2[1], b2 = curPbrC2[2];
+        glView.queueRenderAction(() ->
+                NativeBridge.setMaterialPbr(er, eg, eb, es, ao, ns, al, am, co, pk, ps, r2, g2, b2));
+    }
+
+    private void pushEnvSettings() {
+        final int m = curEnvMode;
+        final float el = curSunElev, az = curSunAzim, tb = curTurbidity, ex = curSkyExp;
+        glView.queueRenderAction(() -> NativeBridge.setEnvSettings(m, el, az, tb, ex));
+    }
+
+    private void pushPostProcess() {
+        final boolean sh = curShadowOn, ca = curCatcher, bl = curBloomOn, ss = curSsaoOn, fx = curFxaaOn;
+        final int res = curShadowRes, tm = curToneMap;
+        final float ex = curPpExp, bs = curBloomStr, sss = curSsaoStr, vg = curVig;
+        glView.queueRenderAction(() ->
+                NativeBridge.setPostProcess(sh, res, ca, tm, ex, bl, bs, ss, sss, vg, fx, 1f, 1f, 1f));
+    }
+
+    private void launchImagePicker(int reqCode) {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("image/*");
+        startActivityForResult(i, reqCode);
+    }
+
+    private void launchHdrPicker() {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("*/*");
+        startActivityForResult(i, REQ_IMPORT_HDR);
+    }
+
     private void pushSculptSettings() {
         final float r = curSculptRadius, st = curSculptStrength;
         final boolean inv = curSculptInvert, sx = curSymX, sy = curSymY, sz = curSymZ;
@@ -2479,7 +2975,45 @@ public class MainActivity extends Activity {
             } finally {
                 pendingSaveBrs = null;
             }
+        } else if (requestCode == REQ_IMPORT_TEX || requestCode == REQ_IMPORT_NORM) {
+            final int slot = (requestCode == REQ_IMPORT_NORM) ? 1 : 0;
+            importTextureFromUri(uri, slot);
+        } else if (requestCode == REQ_IMPORT_HDR) {
+            importHdrFromUri(uri);
         }
+    }
+
+    private void importTextureFromUri(Uri uri, final int slot) {
+        new Thread(() -> {
+            try (InputStream is = getContentResolver().openInputStream(uri)) {
+                if (is == null) throw new Exception("Unable to open image stream");
+                Bitmap raw = BitmapFactory.decodeStream(is);
+                if (raw == null) throw new Exception("Unsupported image format");
+                Bitmap bmp = raw.getConfig() == Bitmap.Config.ARGB_8888 ? raw : raw.copy(Bitmap.Config.ARGB_8888, false);
+                if (bmp != raw) raw.recycle();
+                final int w = bmp.getWidth();
+                final int h = bmp.getHeight();
+                ByteBuffer buf = ByteBuffer.allocate(w * h * 4);
+                bmp.copyPixelsToBuffer(buf);
+                bmp.recycle();
+                final byte[] rgba = buf.array();
+                runResultAndSync(() -> NativeBridge.loadImageTexture(slot, w, h, rgba));
+            } catch (Exception e) {
+                runOnUiThread(() -> showErrorDialog(Strings.errTitle(), String.valueOf(e.getMessage())));
+            }
+        }).start();
+    }
+
+    private void importHdrFromUri(Uri uri) {
+        new Thread(() -> {
+            try (InputStream is = getContentResolver().openInputStream(uri)) {
+                if (is == null) throw new Exception("Unable to open HDR stream");
+                final byte[] bytes = readAllBytes(is);
+                runResultAndSync(() -> NativeBridge.loadHdrEnv(bytes));
+            } catch (Exception e) {
+                runOnUiThread(() -> showErrorDialog(Strings.errTitle(), String.valueOf(e.getMessage())));
+            }
+        }).start();
     }
 
     private byte[] readAllBytes(InputStream is) throws Exception {

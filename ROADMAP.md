@@ -171,24 +171,24 @@
 
 ---
 
-### المرحلة 9 (`v1.0`) — الخامات `PBR` والصور ومحرّر العقد (`Shader Nodes`)
+### المرحلة 9 (`v1.0`) — الخامات `PBR` والصور ومحرّر العقد (`Shader Nodes`) ✅ (مكتملة ضمن `v1.1.0`)
 *الهدف: خامات واقعية ومتوافقة مع معيار glTF 2.0.*
-- فك تشفير وتخزين الصور (`PNG`, `JPEG`, `WebP` / `HDR`) مع **Mipmaps** وضغط ذاكرة Texture ذكي للهاتف.
-- دعم كامل لقنوات `PBR Metallic-Roughness`: `Base Color`, `Metallic`, `Roughness`, `Normal Map`, `Emission`, `Ambient Occlusion`, `Alpha Clip/Blend`.
-- خامات إجرائية (`Procedural`) مدمجة في الـ Shader: `Noise`, `Voronoi`, `Checker`, `Gradient`, `Brick`, `Wave`.
-- **محرّر عقد مبسّط للمس (`Shader Graph`):** توصيل العقد لتوليد خامات GLSL ديناميكياً وإعادة ترجمة الـ Shader مع `Shader Cache`.
-- مكتبة خامات جاهزة (`Material Library`: معادن، خشب، زجاج، بلاستيك، خرسانة، طين، رخام، قماش).
-- دعم **تعدد الخامات لكل كائن** (`Material Slots` مرتبطة بالوجوه).
+- [x] فك تشفير وتخزين الصور (`PNG`, `JPEG`, `WebP` عبر `BitmapFactory` الأصلي + **`HDR` بـ Rust نقي**) مع تقليص ذكي للأبعاد (`≤1024px`) وتوليد **Mipmaps** (`glGenerateMipmap` + هرم CPU).
+- [x] دعم كامل لقنوات `PBR Metallic-Roughness` (`Cook-Torrance GGX`): `Base Color`, `Metallic`, `Roughness`, `Normal Map` (عبر مشتقات `dFdx/dFdy`), `Emission`, `Ambient Occlusion`, `Alpha Clip/Blend`.
+- [x] خامات إجرائية (`Procedural`) مدمجة في الـ Shader: `Noise`, `Voronoi`, `Checker`, `Gradient`, `Brick`, `Wave` مع `Bump` إجرائي.
+- [x] **محرّر عقد مبسّط للمس (`ShaderGraphView.java` + `src/pbr.rs`):** عرض العقد والروابط، قوالب عقد (`PBR`, `Gold`, `Lava`, `Marble`, `Neon`, `Rust`) مع توليد GLSL ديناميكي و**`Shader Cache`** بمفتاح `FNV-1a`.
+- [x] مكتبة خامات جاهزة (`Material Library`: 8 خامات — معدن، خشب، زجاج، بلاستيك، خرسانة، طين، رخام، قماش).
+- [x] دعم **تعدد الخامات لكل كائن** (`Material Slots` + إسناد الوجوه + الحفظ ضمن `.brs` v5).
 
 ---
 
-### المرحلة 10 (`v1.1`) — الإضاءة، الظلال، والبيئات (`Lights & IBL`)
+### المرحلة 10 (`v1.1`) — الإضاءة، الظلال، والبيئات (`Lights & IBL`) ✅ (مكتملة ضمن `v1.1.0`)
 *الهدف: إخراج بصري قريب من Eevee داخل الهاتف.*
-- كائنات إضاءة حقيقية داخل الـ `Outliner`: **`Directional (Sun)`**, **`Point`**, **`Spot`**, و**`Area (Lite)`** مع Gizmo خاص ومخروط توجيه.
-- **خرائط ظلال (`Shadow Maps`):** `PCF Soft Shadows` و`Cascaded Shadow Maps` خفيفة للشمس، مع تحكم الدقة لحماية الأداء.
-- **الإضاءة البيئية (`IBL / HDRI`):** دعم ملفات `.hdr`، تحويلها إلى `Irradiance` + `Prefiltered EnvMap` + `BRDF LUT`، وخلفيات `Procedural Sky` (شمس/غروب).
-- **مؤثرات ما بعد المعالجة (`Post-Processing`):** `FXAA / MSAA`, `Bloom`, `SSAO` خفيف, `Tone Mapping (ACES / AgX-lite)`, `Vignette`, و`Color Balance`.
-- **Shadow Catcher** وعرض الأصول على خلفية شفافة أو استوديو لعرض المنتجات.
+- [x] كائنات إضاءة حقيقية داخل الـ `Outliner` (`src/lights_env.rs`): **`Directional (Sun)`**, **`Point`**, **`Spot`**, و**`Area (Lite)`** حتى 8 إضاءات متزامنة مع `Gizmo` سلكي ومخروط توجيه.
+- [x] **خرائط ظلال (`Shadow Maps`):** `PCF 3×3 Soft Shadows` للشمس مع اختيار الدقة (`512` / `1024` / `2048`).
+- [x] **الإضاءة البيئية (`IBL / HDRI`):** مفكك ملفات `.hdr` نقي (`Radiance RGBE + RLE`)، حساب `Hemisphere Irradiance` وخريطة البيئة متساوية المستطيلات، وخلفية **`Procedural Sky`** (شمس/غروب).
+- [x] **مؤثرات ما بعد المعالجة (`Post-Processing`):** `FXAA-lite`, `Bloom`, `SSAO-lite` (عمق الحواف), `Tone Mapping (ACES / AgX-lite)`, `Vignette`, و`Color Balance`.
+- [x] **Shadow Catcher** وعرض الأصول على خلفية شفافة (`Alpha`) أو استوديو.
 
 ---
 

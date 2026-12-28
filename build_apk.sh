@@ -17,11 +17,12 @@ BUILD_DIR="$ROOT/build_out"
 APK_UNALIGNED="$BUILD_DIR/blender-rs-unaligned.apk"
 APK_ALIGNED="$BUILD_DIR/blender-rs-aligned.apk"
 APK_OUT="$ROOT/blender-mobile-rs.apk"
-KEYSTORE="$BUILD_DIR/debug.keystore"
+KEYSTORE_DIR="$ROOT/keystore"
+KEYSTORE="$KEYSTORE_DIR/blenderrs.keystore"
 
 echo "==> Cleaning build directory..."
 rm -rf "$BUILD_DIR"
-mkdir -p "$BUILD_DIR/compiled_res" "$BUILD_DIR/gen" "$BUILD_DIR/classes" "$BUILD_DIR/dex" \
+mkdir -p "$KEYSTORE_DIR" "$BUILD_DIR/compiled_res" "$BUILD_DIR/gen" "$BUILD_DIR/classes" "$BUILD_DIR/dex" \
          "$BUILD_DIR/stage/lib/arm64-v8a" "$BUILD_DIR/stage/lib/x86_64"
 
 echo "==> Building Rust native library (arm64-v8a)..."

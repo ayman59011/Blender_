@@ -298,4 +298,54 @@ public final class Strings {
                 ? new String[]{"خبز AO", "خبز Normal", "خبز Cavity"}
                 : new String[]{"Bake AO", "Bake Norm", "Bake Cav"};
     }
+
+    // --- Phase 9 (v1.0) & Phase 10 (v1.1) ---
+    public static String shdBtn() { return t("SHD", "عقد"); }
+    public static String secPbr() { return t("PBR & SHADER NODES", "خامات PBR والعقد"); }
+    public static String secLightsEnv() { return t("LIGHTS, IBL & FX", "الإضاءة والبيئة والمؤثرات"); }
+    public static String[] matPresets() {
+        return arabic
+                ? new String[]{"معدن", "خشب", "زجاج", "بلاستيك", "خرسانة", "طين", "رخام", "قماش"}
+                : new String[]{"Metal", "Wood", "Glass", "Plastic", "Concrete", "Clay", "Marble", "Fabric"};
+    }
+    public static String[] pbrProcNames() {
+        return arabic
+                ? new String[]{"بلا", "ضوضاء", "فورونوي", "شطرنج", "تدرج", "طوب", "موجة"}
+                : new String[]{"None", "Noise", "Voronoi", "Checker", "Grad", "Brick", "Wave"};
+    }
+    public static String[] pbrAlphaModes() {
+        return arabic
+                ? new String[]{"معتم", "قص", "شفاف"}
+                : new String[]{"Opaque", "Clip", "Blend"};
+    }
+    public static String[] shaderPresets() {
+        return arabic
+                ? new String[]{"قياسي", "ذهب كرتون", "حمم", "رخام", "نيون", "صدأ"}
+                : new String[]{"PBR", "Gold", "Lava", "Marble", "Neon", "Rust"};
+    }
+    public static String[] lightKinds() {
+        return arabic
+                ? new String[]{"شمس", "نقطي", "بقعة", "مساحة"}
+                : new String[]{"Sun", "Point", "Spot", "Area"};
+    }
+    public static String[] envModes() {
+        return arabic
+                ? new String[]{"استوديو", "سماء", "HDRI", "شفاف"}
+                : new String[]{"Studio", "Sky", "HDRI", "Alpha"};
+    }
+    public static String[] toneModes() {
+        return arabic
+                ? new String[]{"بلا", "ACES", "AgX"}
+                : new String[]{"Off", "ACES", "AgX"};
+    }
+    public static String importBaseTex() { return t("Tex PNG/JPG", "صورة PNG/JPG"); }
+    public static String importNormTex() { return t("Normal Map", "خريطة Normal"); }
+    public static String importHdr() { return t("Import .hdr", "استيراد HDR"); }
+    public static String emissionStr() { return t("Emission", "التوهج"); }
+    public static String alphaLabel() { return t("Alpha", "الشفافية"); }
+    public static String normStrLabel() { return t("Bump/Norm", "البروز"); }
+    public static String sunElevLabel() { return t("Sun Elev", "ارتفاع الشمس"); }
+    public static String sunAzimLabel() { return t("Sun Azim", "زاوية الشمس"); }
+    public static String exposureLabel() { return t("Exposure", "التعريض"); }
+    public static String shadowCatcher() { return t("Shadow Catcher", "ملتقط الظل"); }
 }

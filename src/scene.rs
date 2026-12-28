@@ -29,11 +29,25 @@ impl Transform {
     }
 }
 
+use crate::lights_env::LightData;
+use crate::pbr::{AlphaMode, ImageTex, MaterialSlot, ProceduralKind};
+
 #[derive(Copy, Clone, Debug)]
 pub struct Material {
     pub base_color: [f32; 3],
     pub metallic: f32,
     pub roughness: f32,
+    // v1.0 PBR channels & procedural pattern
+    pub emission: [f32; 3],
+    pub emission_strength: f32,
+    pub ao_strength: f32,
+    pub normal_strength: f32,
+    pub alpha: f32,
+    pub alpha_mode: AlphaMode,
+    pub alpha_cutoff: f32,
+    pub proc_kind: ProceduralKind,
+    pub proc_scale: f32,
+    pub proc_color2: [f32; 3],
 }
 
 impl Default for Material {
@@ -42,6 +56,16 @@ impl Default for Material {
             base_color: [0.78, 0.78, 0.80],
             metallic: 0.1,
             roughness: 0.45,
+            emission: [0.0, 0.0, 0.0],
+            emission_strength: 0.0,
+            ao_strength: 1.0,
+            normal_strength: 0.0,
+            alpha: 1.0,
+            alpha_mode: AlphaMode::Opaque,
+            alpha_cutoff: 0.5,
+            proc_kind: ProceduralKind::None,
+            proc_scale: 6.0,
+            proc_color2: [0.22, 0.24, 0.28],
         }
     }
 }
@@ -93,6 +117,15 @@ pub struct SceneObject {
     // v0.9 Vertex Paint & Texture Paint
     pub vertex_colors: Vec<[f32; 3]>,
     pub paint_tex: Option<PaintTexture>,
+    // v1.0 PBR Material Slots, Shader Graph & Imported Textures
+    pub material_slots: Vec<MaterialSlot>,
+    pub active_mat_slot: usize,
+    pub face_materials: Vec<u16>,
+    pub pbr_tex: Option<ImageTex>,
+    pub normal_tex: Option<ImageTex>,
+    pub shader_preset: u8,
+    // v1.1 Light objects in Outliner
+    pub light: Option<LightData>,
 }
 
 impl SceneObject {
@@ -785,6 +818,13 @@ impl Scene {
             active_uv: 0,
             vertex_colors: Vec::new(),
             paint_tex: None,
+            material_slots: Vec::new(),
+            active_mat_slot: 0,
+            face_materials: Vec::new(),
+            pbr_tex: None,
+            normal_tex: None,
+            shader_preset: 0,
+            light: None,
         };
         self.objects.push(obj);
         id
@@ -992,6 +1032,13 @@ impl Scene {
                 active_uv: src.active_uv,
                 vertex_colors: src.vertex_colors.clone(),
                 paint_tex: src.paint_tex.clone(),
+                material_slots: src.material_slots.clone(),
+                active_mat_slot: src.active_mat_slot,
+                face_materials: src.face_materials.clone(),
+                pbr_tex: src.pbr_tex.clone(),
+                normal_tex: src.normal_tex.clone(),
+                shader_preset: src.shader_preset,
+                light: src.light.clone(),
             });
         }
 

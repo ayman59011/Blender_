@@ -7,14 +7,17 @@ pub mod edit;
 pub mod engine;
 pub mod engine_edit;
 pub mod engine_mod_sculpt;
+pub mod engine_pbr_lights;
 pub mod engine_uv_paint;
 pub mod format_gltf;
 pub mod format_obj;
 pub mod gl;
+pub mod lights_env;
 pub mod math;
 pub mod mesh;
 pub mod modifiers;
 pub mod paint;
+pub mod pbr;
 pub mod project_brs;
 pub mod scene;
 pub mod sculpt;
@@ -916,5 +919,79 @@ mod tests {
         assert_eq!(lo.uv_maps.len(), 2);
         assert!(!lo.vertex_colors.is_empty());
         assert_eq!(lo.paint_tex.as_ref().unwrap().width, 64);
+    }
+
+    #[test]
+    fn test_pbr_shader_graph_hdr_ibl_lights_and_brs_v5() {
+        use crate::lights_env::{build_hdr_env, decode_radiance_hdr, EnvMode, LightKind, ToneMapMode};
+        use crate::pbr::{ImageTex, ProceduralKind, ShaderGraph};
+
+        let mut eng = Engine::default();
+        // Material Library preset + Material Slots CRUD + face assign
+        eng.apply_material_preset(2).expect("glass preset");
+        assert!(eng.scene.selected().unwrap().material.alpha < 0.5);
+        eng.material_slot_action(0, "GoldSlot").expect("add slot");
+        eng.apply_material_preset(0).expect("metal preset");
+        eng.material_slot_action(3, "").expect("assign slot");
+        assert_eq!(eng.scene.selected().unwrap().material_slots.len(), 2);
+        assert!(!eng.scene.selected().unwrap().face_materials.is_empty());
+
+        // Shader Graph JSON & deterministic GLSL cache hash
+        eng.set_shader_graph_preset(2).expect("lava graph");
+        let gjson = eng.shader_graph_json();
+        assert!(gjson.contains("Lava Glow") && gjson.contains("links"));
+        let (h1, s1) = ShaderGraph::from_preset(2).compile_glsl_hook();
+        let (h2, _) = ShaderGraph::from_preset(2).compile_glsl_hook();
+        assert_eq!(h1, h2);
+        assert!(s1.contains("procVoronoi"));
+
+        // ImageTex smart downscaling & mipmap pyramid
+        let big = vec![200u8; 64 * 64 * 4];
+        let mut tex = ImageTex::from_rgba(64, 64, big, 32, 1).expect("img tex");
+        assert_eq!(tex.width, 32);
+        assert_eq!(tex.mip_count, 6);
+        let mips = tex.build_mip_pyramid();
+        assert_eq!(mips.len(), 5);
+        tex.downscale_if_needed(16);
+        assert_eq!(tex.width, 16);
+
+        // Extended PBR parameters
+        eng.set_material_pbr([1.0, 0.4, 0.1], 1.5, 0.8, 0.9, 0.7, 1, 0.4, ProceduralKind::Brick as i32, 12.0, [0.1, 0.1, 0.2]);
+
+        // Radiance HDR decode & IBL irradiance
+        let mut hdr_bytes = b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 2 +X 4\n".to_vec();
+        for _ in 0..8 {
+            hdr_bytes.extend_from_slice(&[200, 180, 160, 128]);
+        }
+        let hdr = decode_radiance_hdr(&hdr_bytes).expect("decode hdr");
+        assert_eq!((hdr.width, hdr.height), (4, 2));
+        let env = build_hdr_env(&hdr, 7);
+        assert_eq!(env.env_rgba.len(), 4 * 2 * 4);
+        assert!(env.sky_irradiance[0] > 0.1);
+        eng.load_hdr_env_bytes(&hdr_bytes).expect("load hdr into engine");
+        assert_eq!(eng.env.env_mode, EnvMode::Hdri);
+
+        // Add all 4 Light object types + Env + Post-Process
+        for k in [0, 1, 2, 3] {
+            eng.add_light_object(k).expect("add light");
+        }
+        eng.update_active_light([1.0, 0.8, 0.6], 12.5, 22.0, 40.0, 3.0, true).expect("update light");
+        eng.set_env_settings(EnvMode::ProceduralSky as i32, 22.0, 110.0, 3.2, 1.3);
+        eng.set_post_process(true, 2048, true, ToneMapMode::AgxLite as i32, 1.4, true, 0.5, true, 0.6, 0.3, true, [1.05, 1.0, 0.95]);
+
+        // .brs v5 round-trip preserves PBR, slots, lights, sky, and post-process!
+        let saved_v5 = project_brs::save_project(&eng);
+        let mut loaded = Engine::default();
+        project_brs::load_project(&mut loaded, &saved_v5).expect("load v5");
+        assert_eq!(loaded.env.env_mode, EnvMode::ProceduralSky);
+        assert_eq!(loaded.env.pp.shadow_res, 2048);
+        assert!(loaded.env.pp.shadow_catcher);
+        assert!(loaded.env.pp.bloom_enabled && loaded.env.pp.ssao_enabled);
+        assert_eq!(loaded.env.pp.tone_map, ToneMapMode::AgxLite);
+        let light_count = loaded.scene.objects.iter().filter(|o| o.light.is_some()).count();
+        assert_eq!(light_count, 4);
+        let last_light = loaded.scene.selected().unwrap().light.as_ref().unwrap();
+        assert_eq!(last_light.kind, LightKind::Area);
+        assert!((last_light.intensity - 12.5).abs() < 1e-3);
     }
 }

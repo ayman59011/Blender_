@@ -113,6 +113,35 @@ public final class NativeBridge {
     public static native String paintFillAll();
     public static native String bakeTexture(int kind, int size);
 
+    public static native void setMaterialPbr(
+            float er, float eg, float eb, float eStr,
+            float ao, float normStr,
+            float alpha, int alphaMode, float cutoff,
+            int procKind, float procScale, float r2, float g2, float b2
+    );
+    public static native String applyMaterialPreset(int presetId);
+    public static native String materialSlotAction(int action, String name);
+    public static native String setShaderGraphPreset(int presetId);
+    public static native String getShaderGraphJson();
+    public static native String loadImageTexture(int slot, int width, int height, byte[] rgba);
+    public static native String loadHdrEnv(byte[] bytes);
+    public static native String addLight(int kind);
+    public static native String updateActiveLight(
+            float r, float g, float b, float intensity,
+            float range, float spotDeg, float areaSize, boolean castShadows
+    );
+    public static native void setEnvSettings(
+            int envMode, float sunElev, float sunAzim, float turbidity, float exposure
+    );
+    public static native void setPostProcess(
+            boolean shadowOn, int shadowRes, boolean shadowCatcher,
+            int toneMap, float exposure,
+            boolean bloomOn, float bloomStr,
+            boolean ssaoOn, float ssaoStr,
+            float vignette, boolean fxaa,
+            float cbR, float cbG, float cbB
+    );
+
     public static native void undo();
     public static native void redo();
     public static native void onTrimMemory(int level);
