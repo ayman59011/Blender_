@@ -1,0 +1,16 @@
+[package]
+name = "blender_mobile_rs"
+version = "0.1.0"
+edition = "2021"
+description = "Blender-inspired 3D modeling, editing, and viewing engine for Android written in pure Rust"
+
+[lib]
+name = "blender_mobile_rs"
+crate-type = ["cdylib", "rlib"]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = "symbols"
+panic = "unwind"

@@ -1,0 +1,261 @@
+# خارطة طريق Blender Mobile RS (`v0.1.0` → `v2.0`)
+
+خطة تطوير شاملة مبنية على فحص فعلي للشيفرة المصدرية الحالية في `/home/antigravity/blender-mobile-rs` (`6,288` سطر كود عبر `18` ملفاً، بنواة **Rust نقية بدون أي Crates خارجية** وواجهة **Android Java + OpenGL ES 3.0**).
+
+---
+
+## أولاً: تدقيق التطبيق الحالي (`v0.1.0`) — ما تم بناؤه وما ينقصه فعلياً
+
+### 1. ما هو مبني ويعمل اليوم
+| المكوّن | الملف | الحجم | الحالة الفعلية |
+| :--- | :--- | :---: | :--- |
+| الرياضيات | `src/math.rs` | 845 سطر | `Vec2`/`Vec3`/`Vec4`/`Quat`/`Mat4`/`Ray`/`Aabb` مع تقاطع مثلثات `Möller–Trumbore` وحساب `normal_mat3`. |
+| الشبكات | `src/mesh.rs` | 512 سطر | `Vertex`/`Mesh`، استخراج حواف `Wireframe`، حساب `Flat/Smooth Normals`، `weld_positions`، و7 أشكال أساسية (`Cube`, `Plane`, `UV Sphere`, `Icosphere`, `Cylinder`, `Cone`, `Torus`). |
+| Wavefront OBJ | `src/format_obj.rs` | 225 سطر | استيراد متعدد الكائنات مع الفهارس السالبة وتثليث `n-gons` + تصدير `.obj` بتطبيق التحويلات. |
+| glTF / GLB 2.0 | `src/format_gltf.rs` | 655 سطر | محلّل JSON وBase64 مدمج + قراءة `GLB v2` و`POSITION`/`NORMAL`/`TEXCOORD_0`/`indices` وعقد المشهد و`baseColorFactor`. |
+| المشهد والتراجع | `src/scene.rs` | 332 سطر | `SceneObject` مسطّح، `Transform` (Euler XYZ)، `Material` (لون/Metallic/Roughness)، `Undo/Redo` حتى 32 خطوة، نسخ/حذف/إضافة. |
+| تعديلات الشبكة | `src/edit.rs` | 164 سطر | عمليات على كامل الكائن: `Subdivide`، `Laplacian Smooth`، `Mirror X`، `Flip Normals`، `Twist Y`، `Center Origin`. |
+| الكاميرا | `src/camera.rs` | 162 سطر | كاميرا مدارية بنظام `Y-Up`، زوايا جاهزة، تبديل `Persp/Ortho`، `frame_bounds`، وتوليد `screen_ray`. |
+| المحرك | `src/engine.rs` | 600 سطر | اختيار الكائنات، سحب Gizmo بمحور/بدون محور، لمس إصبعين (`Pinch`/`Pan`)، أوامر التحرير، ومزامنة حالة JSON. |
+| GLES 3.0 | `src/gl.rs` + `src/renderer.rs` | 974 سطر | خلفية متدرجة، شبكة أرضية، 4 أوضاع تظليل (`Wire`, `Solid`, `Material`, `X-Ray`)، تحديد برتقالي، Gizmo، مؤشر محاور زاوية، و3 إعدادات إضاءة. |
+| جسر JNI | `src/jni_bridge.rs` | 484 سطر | 26 دالة JNI مطابقة على `arm64-v8a` و`x86_64` مع `catch_unwind` لحماية التطبيق. |
+| واجهة Android | `MainActivity.java` + `BlenderGLSurfaceView.java` + `NativeBridge.java` | 1,009 سطر | شريط علوي، شريط أدوات جانبي (`SEL/G/R/S` + قفل `X/Y/Z`)، لوحة `Inspector`/`Outliner`، و`SAF` للاستيراد والتصدير. |
+| البناء | `build_apk.sh` | 98 سطر | تجميع Rust release + `LTO` + محاذاة **16KB ELF** + `aapt2`/`d8`/`zipalign`/`apksigner` لإنتاج APK بحجم `593 KB`. |
+
+### 2. الثغرات التقنية الحقيقية المكتشفة في الكود الحالي
+1. **استنزاف البطارية والأداء:**
+   - `BlenderGLSurfaceView.java:35` يستخدم `RENDERMODE_CONTINUOUSLY` (يرسم 60 FPS حتى عند السكون).
+   - `MainActivity.java` يستدعي `getStateJson()` كل `350ms` على خيط الرسم ويعيد بناء جميع عناصر الـ `Outliner` (`removeAllViews()`).
+   - `renderer.rs` يعيد رفع بيانات `gizmo_vbo` عبر `glBufferData` في كل إطار حتى دون أي تغيير.
+2. **ثغرات الرسوميات:**
+   - الـ **Gizmo** واحد فقط (أسهم) لثلاث أدوات (`Move`, `Rotate`, `Scale`)؛ لا توجد حلقات دوران أو مكعبات تحجيم أو مقابض مستوى (`XY/XZ/YZ`).
+   - التحديد البرتقالي (Outline) يمدّد الرؤوس على `aNormal` مباشرة، مما يُحدِث فراغات صغيرة عند حواف الأجسام `Flat Shaded` مثل المكعب.
+   - لا توجد حروف `X / Y / Z` على مؤشر المحاور أو الـ Gizmo، ولا توجد `MSAA` أو `Textures` أو `Shadow Maps` أو `Frustum Culling`.
+3. **ثغرات الذاكرة والاستقرار:**
+   - `scene.rs:145` ينسخ المشهد بالكامل في كل خطوة `Undo` (`MAX_UNDO = 32`).
+   - `setMaterial()` لا يسجّل خطوة `Undo`.
+   - لا يوجد `onTrimMemory()` أو حفظ تلقائي للاستعادة (`Autosave`) عند إغلاق Android للتطبيق في الخلفية.
+   - لا يوجد مستودع `git` داخل مجلد `blender-mobile-rs` بعد لتتبع الإصدارات.
+4. **ثغرات النمذجة والصيغ:**
+   - `edit.rs:8` يقيّد `Subdivide` بحد `25,000` مثلث، و`weld_positions` يستخدم `1e-4` ثابتة.
+   - لا يوجد `Edit Mode` حقيقي (تعديل نقاط/حواف/وجوه).
+   - الحقل `transform_start` في `engine.rs` يُحفظ عند اللمس لكنه لا يُستخدم في الحساب التراكمي.
+   - `format_obj.rs` لا يدعم ملفات `.mtl`؛ و`format_gltf.rs` لا يدعم الصور/الخامات أو التصدير إلى `.glb`.
+   - لا يوجد دعم `Z-Up` (المعيار في Blender المكتبي) إلى جانب `Y-Up` الحالي.
+5. **ثغرات تجربة Android:**
+   - لا يوجد `double-tap` للتركيز، ولا `long-press` (`Pie Menu`)، ولا دعم ضغط القلم (`getPressure()`), ولا لوحة مفاتيح/فأرة للتابلت وSamsung DeX.
+   - الواجهة باللغة الإنجليزية فقط دون تعريب/RTL.
+
+---
+
+## ثانياً: الخطوة القادمة المباشرة
+ابدأ بـ **المرحلة 0 (`v0.1.5`)** لإصلاح الثغرات الهندسية الحرجة وتهيئة `git` قبل إضافة ميزات ثقيلة، ثم انتقل مباشرة إلى **المرحلة 1 (`v0.2`)** لإضافة ملف المشروع `.brs` وتحسين الـ Gizmo وإدخال الأرقام والواجهة العربية/RTL.
+
+---
+
+## ثالثاً: خطة التطوير الشاملة (17 مرحلة: `v0.1.5` → `v2.0`)
+
+### المرحلة 0 (`v0.1.5`) — الإصلاحات الهندسية وتحصين الأساس
+*الهدف: تنظيف الكود الحالي ورفع الكفاءة والثبات قبل التوسع.*
+- تهيئة مستودع `git` + وسوم إصدارات + اختبارات تلقائية (`cargo test` + فحص `clippy` + فحص JNI).
+- تحويل `BlenderGLSurfaceView` إلى `RENDERMODE_WHEN_DIRTY` مع طلب الرسم عند التفاعل/التحديث فقط (توفير كبير للبطارية والحرارة).
+- إيقاف إعادة رفع `gizmo_vbo` إلا عند تغيّر المحور المظلّل أو الأداة.
+- إيقاف إعادة بناء `Outliner` كل `350ms`؛ استخدام **مراقبة اتّساق ذكية (Diff / Dirty Flag)** لتحديث الواجهة عند تغيّر المشهد فعلياً فقط.
+- إصلاح تشقّق الـ Outline على الأجسام `Flat Shaded` باستخدام **Averaged Smooth Normals** في قناة إضافية أو Pass مخصّص.
+- تسجيل `Undo` عند تغيير الخامة (`setMaterial`) وإضافة `Undo` تفاضلي مبدئي عبر `Arc<Mesh>` (`Copy-on-Write`) حتى لا يتضاعف استهلاك RAM عند تحريك كائن فقط!
+- إصلاح التحذير/الـ API المهملة في `MainActivity.java` وإضافة `onTrimMemory()` + معالج أخطاء واضح يعرض رسالة مفيدة بدل `Toast` فقط.
+
+---
+
+### المرحلة 1 (`v0.2`) — ملف المشروع `.brs` وتجربة اللمس واللغة العربية
+*الهدف: جعل التطبيق أداة يومية حقيقية لا تفقد عمل المستخدم.*
+- **صيغة مشروع أصلية `.brs` (ضغط + إصدار مدمج):** حفظ واستعادة كامل المشهد، الكاميرا، الإضاءة، الخامات، الأسماء، والإعدادات.
+- **الحفظ التلقائي (`Autosave`) والاستعادة بعد الإغلاق** (`Recovery Prompt` عند إعادة الفتح).
+- **مقابض `Gizmo` متخصصة لكل أداة:**
+  - `Move`: أسهم + مربعات مستوى (`XY`, `XZ`, `YZ`) + مقبض حر مركزي.
+  - `Rotate`: حلقات دائرية 3D (`X`, `Y`, `Z`) + حلقة تتبّع خارجية + عرض زاوية الدوران بالدرجات.
+  - `Scale`: خطوط بمكعبات طرفية + تحجيم موحّد مركزي.
+- رسم حروف `X / Y / Z` على مؤشر المحاور والـ Gizmo.
+- **لوحة إدخال الأرقام الدقيقة (`Transform Inspector`):** تعديل `Location / Rotation / Scale` بالأرقام أو السحب (`Scrubbers`) + `Apply Transforms` + `Snap to Grid / Angle / Scale`.
+- **دعم اللمس المحسّن:** `Double-tap` للتركيز (`Frame Selected`), ضغط مطوّل لفتح **Pie Menu** دائرية سريعة (تبديل الوضع/الإضافة/التظليل).
+- **تبديل نظام الإحداثيات (`Y-Up` / `Z-Up`)** ليتطابق مع Blender المكتبي.
+- **التعريب الكامل (العربية / English) ودعم `RTL`** مع خط واضح وخيار التبديل من الإعدادات.
+
+---
+
+### المرحلة 2 (`v0.3`) — تنظيم المشهد، المجموعات، والتحديد المتعدد
+*الهدف: إدارة مشاهد كبيرة تحتوي عشرات/مئات الكائنات بسهولة.*
+- **علاقات الأب والابن (`Parent / Child`)** مع مصفوفات عالمية ومحلية (`World` / `Local` space).
+- **المجموعات/المجلدات (`Collections`)** مع إخفاء/إظهار/قفل مجموعة كاملة وألوان تمييز.
+- **التحديد المتعدد (`Multi-Selection`)** وإدارة الكائن النشط (`Active Object`) مقابل المحدد (`Selected`).
+- **إعادة تسمية الكائنات**، **البحث والفلترة** داخل `Outliner`، و**قفل التحويل/الاختيار**.
+- **3D Cursor** (وضعه باللمس على سطح مجسم عبر `Ray-Hit`) + `Origin to Cursor / Geometry / Floor`.
+- **إدارة الحافظة (Copy / Paste / Instance Duplicate)** — النسخ المرجعية تشارك نفس الـ `Mesh` في GPU والذاكرة!
+- **أدوات قياس سريعة:** مسطرة قياس المسافة والزاوية بين نقطتين/كائنين.
+
+---
+
+### المرحلة 3 (`v0.4`) — بنية `BMesh` ووضع التحرير (`Edit Mode`)
+*الهدف: التحول من محرر كائنات إلى محرر هندسة ثلاثية الأبعاد حقيقي.*
+- بناء وحدة `src/bmesh.rs` بهيكلة `Half-Edge / Radial` أو `Indexed Half-Edge` تدعم الرباعيات (`Quads`) والمضلعات (`N-gons`) لا المثلثات فقط!
+- التبديل النظيف بين **`Object Mode`** و**`Edit Mode`**.
+- أنماط اختيار فرعية: **`Vertex`**, **`Edge`**, **`Face`** + `Select Loop`, `Select Ring`, `Select Linked`, `Select All/Invert`, `Box Select`, `Lasso Select`.
+- **أدوات النمذجة الأساسية:**
+  - `Extrude` (وجه/حافة/نقطة + `Extrude Along Normals`).
+  - `Inset Faces`.
+  - `Bevel` (حواف ونقاط مع تحكم `Segments` و`Width`).
+  - `Loop Cut & Slide` (`Ctrl+R` المكافئ باللمس).
+  - `Knife Tool` (قص الوجوه برسم خط باللمس).
+  - `Merge / Weld` (`At Center`, `By Distance`).
+  - `Dissolve` / `Delete` (Vertex/Edge/Face) / `Fill Face (F)` / `Bridge Edge Loops`.
+- **Proportional Editing (التعديل النسبي):** دائرة تأثير قابلة لتغيير الحجم بسحب إصبعين أو شريط تمرير (`Smooth/Sphere/Sharp/Linear`).
+
+---
+
+### المرحلة 4 (`v0.5`) — النمذجة المتقدمة، المنحنيات، والبوليانات
+*الهدف: بناء أشكال معمارية وصناعية معقّدة بدقة.*
+- **العمليات البوليانية (`Boolean`):** `Union`, `Difference`, `Intersect` (بنية BSP/CSG دقيقة في Rust).
+- **المنحنيات (`Curves`):** `Bézier Curve`, `Path`, `Circle`, تحويل `Curve → Mesh`، و`Sweep / Bevel Profile` لصناعة الأنابيب والحواف والأسلاك.
+- **النصوص ثلاثية الأبعاد (`3D Text`):** تحويل حروف `TTF` (بما فيها الخطوط اللاتينية ثم العربية لاحقاً مع تشكيل `HarfBuzz`-style) إلى شبكات مجسّمة (`Extrude` + `Bevel`).
+- **الأشكال التوليدية الإضافية:** `Gear`, `Pipe`, `Stairs`, `Arch`, `Grid Terrain`, `Monkey-like Test Mesh`.
+- `Spin / Lathe` (تدوير مقطع حول محور لصناعة الأواني والأعمدة).
+- `Triangulate` و`Quadrangulate` (تحويل مثلثات إلى رباعيات قدر الإمكان) و`Check Manifold / Non-Manifold`.
+
+---
+
+### المرحلة 5 (`v0.6`) — مكدس المُعدّلات غير المدمر (`Modifier Stack`)
+*الهدف: تعديلات مرنة قابلة للتعديل والتعطيل والترتيب دون تدمير الشبكة الأصلية.*
+- فصل **`Base Mesh`** عن **`Evaluated Mesh`** مع التخزين المؤقت (`Evaluation Cache`).
+- المُعدّلات الأساسية:
+  - `Mirror` (مع `Clipping` و`Merge Threshold` واختيار محاور متعددة).
+  - `Subdivision Surface` (`Catmull-Clark` حقيقي + `Simple`).
+  - `Solidify` (إعطاء سماكة للأسطح الرقيقة).
+  - `Array` (خطي، دائري، أو مع إزاحة كائن).
+  - `Bevel` غير مدمر.
+  - `Decimate` (تقليص المثلثات لحماية أداء الهواتف باستخدام `Quadric Error Metrics`).
+  - `Displace` (إزاحة بالضوضاء أو صورة).
+  - `Simple Deform` (`Twist`, `Bend`, `Taper`, `Stretch`).
+  - `Remesh` (`Voxel` أو `Smooth`) + `Triangulate` + `Weighted Normal`.
+- أزرار إعادة الترتيب (`Up/Down`)، الإخفاء/الإظهار، النسخ، و**`Apply`**.
+
+---
+
+### المرحلة 6 (`v0.7`) — التسريع المكاني `BVH` ووضع النحت والقلم (`Sculpt Mode`)
+*الهدف: نحت عضوي سلس يصل إلى مئات الآلاف من المثلثات على الهاتف.*
+- بناء `src/bvh.rs` (`BVH` قابل للتحديث الجزئي `Refit`) لتسريع `Ray Picking` والنحت وعزل الأجزاء (`Frustum Culling`).
+- **فرش النحت:** `Draw`, `Clay Strips`, `Grab`, `Snake Hook`, `Smooth`, `Inflate`, `Pinch`, `Flatten`, `Crease`, `Scrape`, `Mask`.
+- **دعم الأقلام الذكية (`Stylus`):** قراءة `MotionEvent.getPressure()` و`getAxisValue(AXIS_TILT)` ورفض راحة اليد (`Palm Rejection`).
+- **التناظر (`Symmetry X/Y/Z` + `Radial`)**.
+- **`Delta Undo` للنحت:** تخزين مواضع النقاط المتغيرة فقط لكل ضربة فرشاة بدل نسخ الشبكة كاملة!
+- **تحديد/إخفاء (`Masking` & `Face Sets`)** + **`Dynamic Topology (Dyntopo)`** مبسطة أو **`Voxel Remesh`** سريع.
+- إظهار **MatCap** مخصّص للنحت (مثل الطين الأحمر `Clay` والفضي اللامع لفحص الانحناءات).
+
+---
+
+### المرحلة 7 (`v0.8`) — فك الإكساء (`UV Unwrap & UV Editor`)
+*الهدف: تجهيز النماذج للخامات والألعاب والتصدير.*
+- طرق `UV Unwrap`: `Planar`, `Box (Cube)`, `Cylindrical`, `Spherical`, `Smart UV Project` (تقطيع تلقائي حسب الزاوية).
+- دعم **`Mark Seam` / `Clear Seam`** في `Edit Mode` وفك مبسط (`LSCM` / `ABF` خفيف).
+- شاشة **UV Editor ثنائية الأبعاد** (تقسيم الشاشة أو نافذة عائمة): عرض الـ UV Islands، تحريك/تدوير/تحجيم، `Pack Islands`, `Checker Texture` لاختبار التمدد.
+- دعم عدة قنوات UV (`UVMap`, `UVMap.001`).
+
+---
+
+### المرحلة 8 (`v0.9`) — التلوين ثلاثي الأبعاد (`Vertex Paint & Texture Paint`)
+*الهدف: الرسم مباشرةً على سطح المجسم باللمس أو القلم.*
+- **Vertex Paint:** تلوين النقاط مباشرةً مع `Blend Modes` (`Mix`, `Add`, `Multiply`, `Erase`) ودعم الضغط والأقنعة.
+- **Texture Paint:** الرسم على صورة خامة مرتبطة بالـ UV مباشرةً في الـ 3D Viewport (مبني على `BVH` + `Barycentric Lookup`!).
+- فرش رسم بأشكال `Alpha`، منتقي ألوان (`Eyedropper`)، و**لوحة ألوان مفضلة (`Color Palettes`)**.
+- **`Flood Fill`، `Blur`، `Smear`، و`Symmetry Paint`**.
+- **خبز تلقائي بسيط (`Bake`):** `Ambient Occlusion` و`Normal` (من High-Poly إلى Low-Poly) و`Cavity Mask`.
+
+---
+
+### المرحلة 9 (`v1.0`) — الخامات `PBR` والصور ومحرّر العقد (`Shader Nodes`)
+*الهدف: خامات واقعية ومتوافقة مع معيار glTF 2.0.*
+- فك تشفير وتخزين الصور (`PNG`, `JPEG`, `WebP` / `HDR`) مع **Mipmaps** وضغط ذاكرة Texture ذكي للهاتف.
+- دعم كامل لقنوات `PBR Metallic-Roughness`: `Base Color`, `Metallic`, `Roughness`, `Normal Map`, `Emission`, `Ambient Occlusion`, `Alpha Clip/Blend`.
+- خامات إجرائية (`Procedural`) مدمجة في الـ Shader: `Noise`, `Voronoi`, `Checker`, `Gradient`, `Brick`, `Wave`.
+- **محرّر عقد مبسّط للمس (`Shader Graph`):** توصيل العقد لتوليد خامات GLSL ديناميكياً وإعادة ترجمة الـ Shader مع `Shader Cache`.
+- مكتبة خامات جاهزة (`Material Library`: معادن، خشب، زجاج، بلاستيك، خرسانة، طين، رخام، قماش).
+- دعم **تعدد الخامات لكل كائن** (`Material Slots` مرتبطة بالوجوه).
+
+---
+
+### المرحلة 10 (`v1.1`) — الإضاءة، الظلال، والبيئات (`Lights & IBL`)
+*الهدف: إخراج بصري قريب من Eevee داخل الهاتف.*
+- كائنات إضاءة حقيقية داخل الـ `Outliner`: **`Directional (Sun)`**, **`Point`**, **`Spot`**, و**`Area (Lite)`** مع Gizmo خاص ومخروط توجيه.
+- **خرائط ظلال (`Shadow Maps`):** `PCF Soft Shadows` و`Cascaded Shadow Maps` خفيفة للشمس، مع تحكم الدقة لحماية الأداء.
+- **الإضاءة البيئية (`IBL / HDRI`):** دعم ملفات `.hdr`، تحويلها إلى `Irradiance` + `Prefiltered EnvMap` + `BRDF LUT`، وخلفيات `Procedural Sky` (شمس/غروب).
+- **مؤثرات ما بعد المعالجة (`Post-Processing`):** `FXAA / MSAA`, `Bloom`, `SSAO` خفيف, `Tone Mapping (ACES / AgX-lite)`, `Vignette`, و`Color Balance`.
+- **Shadow Catcher** وعرض الأصول على خلفية شفافة أو استوديو لعرض المنتجات.
+
+---
+
+### المرحلة 11 (`v1.2`) — منظومة الاستيراد والتصدير الشاملة (`Asset I/O`)
+*الهدف: تكامل سلس مع Blender المكتبي ومحركات الألعاب والطباعة ثلاثية الأبعاد.*
+- **تصدير `.glb` / `.gltf 2.0` كامل** (العقد، التسلسل، التحويلات، `UVs`، الخامات والصور المضمّنة، والحركة لاحقاً).
+- **استيراد `.gltf` كامل** مع `.bin` والصور الخارجية (عبر اختيار مجلد SAF أو `.zip`).
+- **دعم صيغ الطباعة ثلاثية الأبعاد والـ CAD الخفيف:** **`STL` (ثنائي ونصي)**، **`PLY`**، **`3MF`**, و**`Wavefront .mtl`** (استيراد وتصدير).
+- **أدوات فحص الطباعة ثلاثية الأبعاد:** حساب الحجم (`cm³`), المساحة السطحية، كشف الفجوات (`Holes`), وفحص السماكة.
+- خيارات تصدير متقدمة (`Selected Only`, `Apply Modifiers`, `Scale Unit`, `Up Axis`).
+- **مشاركة مباشرة عبر Android Share Sheet** + استيراد النماذج مباشرة من `Downloads` أو تطبيقات الملفات.
+
+---
+
+### المرحلة 12 (`v1.3`) — العظام والربط والتحريك الهيكلي (`Rigging & Skinning`)
+*الهدف: تحريك الشخصيات والآليات داخل الهاتف.*
+- كائن **`Armature`** وهيكلة العظام (`Bone Head/Tail/Roll/Parent`) مع **X-Ray Bone Display**.
+- `Automatic Weights` (وزن تلقائي مبسط بالمسافة/`Heat`-lite) + **`Weight Paint`** باللمس والألوان الحرارية.
+- ربط `Skinning` داخل الـ Vertex Shader (`GPU LBS` — Linear Blend Skinning) لأداء عالٍ!
+- **`Inverse Kinematics (IK)`** خفيف (2-Bone IK / FABRIK) للأذرع والأرجل.
+- استيراد وتصدير **`glTF Skins`** لعرض وتحريك شخصيات مصدّرة من Blender.
+- مكتبة وضعيات (`Pose Library`) لحفظ واسترجاع أوضاع الشخصية (`Rest Pose` / `Pose Mode`).
+
+---
+
+### المرحلة 13 (`v1.4`) — الخط الزمني والرسوم المتحركة والكاميرات (`Animation`)
+*الهدف: إنتاج مشاهد متحركة ومقاطع فيديو قصيرة.*
+- **كائن كاميرا فعلي (`Camera Object`)** مع `Focal Length`, `DOF` مبسط, `Rule of Thirds / Safe Frames`، ومعاينة متعددة الكاميرات.
+- **Timeline تفاعلي** في أسفل الشاشة: `Play/Pause`, `Loop`, `FPS` (`24/30/60`), `Frame Scrubbing`, و`Auto-Key`.
+- **`Keyframes`** للموقع/الدوران/الحجم/لون الخامة/شدة الإضاءة/العظام.
+- **محرّر منحنيات (`Graph Editor`)** مع أنواع استيفاء (`Constant`, `Linear`, `Bezier`, `Ease`).
+- **تصدير الحركة:** **تسجيل فيديو `MP4`** (عبر `MediaCodec` المدمج في Android — بدون FFmpeg ضخم!), **تسلسل صور `PNG`**, أو **`.glb` متحرك**.
+
+---
+
+### المرحلة 14 (`v1.5`) — المحاكاة الخفيفة والتوليد الإجرائي
+*الهدف: إضافات ديناميكية ذكية بدون إرهاق معالج الهاتف.*
+- **توزيع العناصر (`Scatter / Instancing`):** نشر عشب/أشجار/صخور على سطح باستخدام **`GPU Instanced Rendering`** (آلاف النسخ باستهلاك RAM قليل جداً!).
+- **فيزياء الأجسام الصلبة الخفيفة (`Rigid Body Lite`):** جاذبية، أرضية، اصطدام كرات/صناديق لإسقاط الأشياء وتثبيتها (`Bake to Keyframes`).
+- **محاكاة قماش مبسّطة (`Cloth / Soft Body Lite`):** `Verlet` / `XPBD` متعددة الخيوط لتشكيل أقمشة وستائر.
+- **تضاريس إجرائية (`Terrain Generator`):** `Perlin/Simplex/FBM` + أدوات رفع وخفض التضاريس بالفرشاة.
+- **Geometry Nodes-lite:** سلسلة عقد إجرائية مبسطة (`Grid` → `Noise` → `Scatter` → `Instance`).
+
+---
+
+### المرحلة 15 (`v1.6`) — التصيير المتقدّم وربط Blender Desktop (`Render & Bridge`)
+*الهدف: الجمع بين خفة الهاتف وقوة الحاسوب عند الحاجة.*
+- **Viewport Render عالي الدقة (`PNG`):** تصدير بدقة `2K / 4K` مع `Supersampling` وخلفية شفافة.
+- **Path Tracer مصغّر على CPU بـ Rust (تجريبي):** تصيير صور ثابتة واقعية بإضاءة عالمية حقيقية (`BVH` + خيوط `std::thread`) مع إظهار التقدم تدريجياً.
+- **مؤثرات `Compositor` بسيطة:** تعديل التعرض/التباين/التشبع/التوهّج/إزالة الضوضاء بعد التصيير.
+- **جسر `Blender Desktop Bridge` (اختياري):** إضافة صغيرة لـ Blender على الحاسوب تتصل عبر الشبكة المحلية (`Wi-Fi`) لمزامنة ملف `.glb`/`.brs` وإرسال مهام **Cycles Render** واستلام الصورة النهائية على الهاتف!
+
+---
+
+### المرحلة 16 (`v2.0`) — Vulkan، البرمجة الإجرائية، الأجهزة اللوحية، والنظام البيئي
+*الهدف: وصول التطبيق لمستوى منتج احترافي مكتمل الأركان.*
+- **مُصيّر `Vulkan` اختياري** بجانب `OpenGL ES 3.0` (عبر `ash` أو طبقة تجريد `gfx_backend`) للاستفادة من `Compute Shaders` وأداء أفضل على شرائح Snapdragon/MediaTek الحديثة.
+- **محرك سكربتات خفيف وآمن (`Lua` أو `WASM`):** بديل عملي وآمن عن Python لكتابة أدوات ومولّدات إضافية (`Add-ons / Plugins`).
+- **دعم الأجهزة اللوحية والعمل كحاسوب (`Samsung DeX` / Tablets):** تخطيط لوحات متعدد الأعمدة، `Split View` (منظوران متجاوران)، واختصارات لوحة المفاتيح (`G/R/S/X/Y/Z/Tab/Ctrl+Z/Shift+A`) ودعم الفأرة!
+- **مكتبة الأصول المحلية (`Asset Browser`):** معاينات مصغّرة (`Thumbnails`) لحفظ وإعادة استخدام الأجسام والخامات والفرش.
+- **حزم اختبارات الأداء والتشخيص (`Profiler HUD`):** مراقبة `GPU Frame Time`, `Draw Calls`, `RAM/VRAM` مع **تحذيرات ذكية** قبل تجاوز حدود الجهاز.
+- **توقيع Release رسمي + Build Flavors** + خطة نشر (`F-Droid` / `Google Play` / `GitHub Releases`).
+
+---
+
+## رابعاً: القواعد الهندسية الحاكمة طوال كل المراحل (حدود Android)
+1. **عدم حشر Python أو Cycles داخل التطبيق:** نحافظ على نواة Rust صغيرة وسريعة (~`0.6–6 MB` حسب المراحل) ونتكامل مع Blender Desktop عبر `.glb` والجسر الشبكي.
+2. **ميزانية الذاكرة والحرارة:** كل ميزة ثقيلة (`Sculpt`, `Undo`, `Textures`, `Shadows`) يجب أن تحمل سقوفاً ديناميكية تتكيّف مع ذاكرة الجهاز الفعلية.
+3. **كل مرحلة = APK قابل للاستخدام:** لا تُفتح مرحلة جديدة قبل أن تنجح اختبارات `cargo test`، ومطابقة رموز `JNI`، ومحاذاة `16KB ELF`، وتوقيع `APK`.
+4. **معمارية نظيفة دون تضخّم:** إبقاء الواجهة رفيعة (Java/Kotlin) وكل المنطق والحسابات والرسوميات داخل Rust.
