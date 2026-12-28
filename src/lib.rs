@@ -144,7 +144,7 @@ mod tests {
         assert!(engine.scene.redo());
         assert_eq!(engine.scene.selected().unwrap().mesh.tri_count(), 48);
 
-        let mesh = &mut engine.scene.selected_mut().unwrap().mesh;
+        let mesh = engine.scene.selected_mut().unwrap().mesh_mut();
         edit::smooth_vertices(mesh, 0.5, 2);
         edit::mirror_x(mesh);
         edit::twist_y(mesh, 0.4);
@@ -165,5 +165,43 @@ mod tests {
         let json = engine.state_json(59.4);
         assert!(json.contains("\"selName\":\"Cube\""));
         assert!(json.contains("\"tris\":12"));
+        assert!(json.contains("\"stateVersion\":"));
+        assert!(json.contains("\"undoCount\":"));
+    }
+
+    #[test]
+    fn test_cow_undo_and_trim_and_outline_normals() {
+        use std::sync::Arc;
+        let mut engine = Engine::default();
+        let orig_ptr = Arc::as_ptr(&engine.scene.selected().unwrap().mesh);
+
+        // Moving/material edit + undo shares the exact same Arc<Mesh> allocation
+        engine.scene.push_undo();
+        engine.scene.selected_mut().unwrap().transform.position.x = 3.0;
+        engine.scene.push_undo();
+        engine.scene.selected_mut().unwrap().material.base_color = [1.0, 0.2, 0.1];
+        assert_eq!(Arc::as_ptr(&engine.scene.selected().unwrap().mesh), orig_ptr);
+        assert_eq!(engine.scene.undo_count(), 2);
+
+        // Duplicate shares mesh allocation until mutated
+        engine.scene.duplicate_selected();
+        assert_eq!(Arc::as_ptr(&engine.scene.selected().unwrap().mesh), orig_ptr);
+
+        // Geometry edit triggers CoW clone on the edited object only
+        engine.edit_action(0).expect("subdivide");
+        assert_ne!(Arc::as_ptr(&engine.scene.selected().unwrap().mesh), orig_ptr);
+        assert_eq!(Arc::as_ptr(&engine.scene.objects[0].mesh), orig_ptr);
+
+        // Trim undo under memory pressure
+        engine.scene.trim_undo_keep(2);
+        assert!(engine.scene.undo_count() <= 2);
+
+        // Cube corner outline_normals should all point diagonally outward (~0.577 on each axis)
+        let cube = Mesh::cube(2.0);
+        for v in &cube.vertices {
+            let on = Vec3::new(v.outline_normal[0], v.outline_normal[1], v.outline_normal[2]);
+            let expected = v.position().normalized();
+            assert!((on - expected).length() < 1e-3, "corner normal mismatch: {on:?} vs {expected:?}");
+        }
     }
 }

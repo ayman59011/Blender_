@@ -30,10 +30,12 @@ public final class NativeBridge {
     public static native void selectObject(int id);
     public static native void toggleVisibility(int id);
     public static native String editAction(int action);
+    public static native void pushMaterialUndo();
     public static native void setMaterial(float r, float g, float b, float metallic, float roughness);
 
     public static native void undo();
     public static native void redo();
+    public static native void onTrimMemory(int level);
 
     public static native String importFile(String fileName, byte[] bytes);
     public static native String exportObj();

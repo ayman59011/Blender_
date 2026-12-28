@@ -165,8 +165,12 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_onDrawFrame(
         }
         app.frame_count += 1;
         let elapsed = app.fps_timer.elapsed().as_secs_f32();
-        if elapsed >= 0.4 {
-            app.fps = app.frame_count as f32 / elapsed;
+        if elapsed > 0.75 {
+            // Reset after idle pauses in RENDERMODE_WHEN_DIRTY so FPS reflects active rendering
+            app.frame_count = 0;
+            app.fps_timer = Instant::now();
+        } else if elapsed >= 0.35 {
+            app.fps = (app.frame_count as f32 / elapsed).clamp(1.0, 240.0);
             app.frame_count = 0;
             app.fps_timer = Instant::now();
         }
@@ -241,6 +245,7 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_setShadingMode(
             ShadingMode::XRay => "Shading: X-Ray",
         }
         .to_string();
+        app.engine.mark_dirty();
     });
 }
 
@@ -259,6 +264,7 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_setToolMode(
             ToolMode::Scale => "Tool: Scale (S)",
         }
         .to_string();
+        app.engine.mark_dirty();
     });
 }
 
@@ -270,6 +276,7 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_setAxisConstraint(
 ) {
     with_app((), |app| {
         app.engine.axis = AxisConstraint::from_i32(axis);
+        app.engine.mark_dirty();
     });
 }
 
@@ -296,6 +303,7 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_toggleOrtho(
         } else {
             "View: Perspective".to_string()
         };
+        app.engine.mark_dirty();
     });
 }
 
@@ -306,6 +314,7 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_toggleGrid(
 ) {
     with_app((), |app| {
         app.engine.show_grid = !app.engine.show_grid;
+        app.engine.mark_dirty();
     });
 }
 
@@ -323,6 +332,7 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_cycleLight(
             LightPreset::Cool => "Lighting: Cool",
         }
         .to_string();
+        app.engine.mark_dirty();
     });
 }
 
@@ -337,6 +347,7 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_addPrimitive(
         if let Some(name) = app.engine.scene.find(id).map(|o| o.name.clone()) {
             app.engine.status_message = format!("Added {name}");
         }
+        app.engine.mark_dirty();
     });
 }
 
@@ -349,11 +360,13 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_selectObject(
     with_app((), |app| {
         if id < 0 {
             app.engine.scene.selected_id = None;
+            app.engine.mark_dirty();
         } else {
             let uid = id as u32;
             if let Some(name) = app.engine.scene.find(uid).map(|o| o.name.clone()) {
                 app.engine.scene.selected_id = Some(uid);
                 app.engine.status_message = format!("Selected: {name}");
+                app.engine.mark_dirty();
             }
         }
     });
@@ -368,6 +381,7 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_toggleVisibility(
     with_app((), |app| {
         if let Some(obj) = app.engine.scene.find_mut(id as u32) {
             obj.visible = !obj.visible;
+            app.engine.mark_dirty();
         }
     });
 }
@@ -392,6 +406,18 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_editAction(
 }
 
 #[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_pushMaterialUndo(
+    _env: JNIEnv,
+    _cls: JClass,
+) {
+    with_app((), |app| {
+        if app.engine.scene.selected_id.is_some() {
+            app.engine.scene.push_undo();
+        }
+    });
+}
+
+#[no_mangle]
 pub extern "system" fn Java_com_blenderrs_app_NativeBridge_setMaterial(
     _env: JNIEnv,
     _cls: JClass,
@@ -406,6 +432,7 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_setMaterial(
             obj.material.base_color = [r.clamp(0.0, 1.0), g.clamp(0.0, 1.0), b.clamp(0.0, 1.0)];
             obj.material.metallic = metallic.clamp(0.0, 1.0);
             obj.material.roughness = roughness.clamp(0.05, 1.0);
+            app.engine.mark_dirty();
         }
     });
 }
@@ -418,6 +445,7 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_undo(
     with_app((), |app| {
         if app.engine.scene.undo() {
             app.engine.status_message = "Undo".to_string();
+            app.engine.mark_dirty();
         }
     });
 }
@@ -430,6 +458,30 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_redo(
     with_app((), |app| {
         if app.engine.scene.redo() {
             app.engine.status_message = "Redo".to_string();
+            app.engine.mark_dirty();
+        }
+    });
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_onTrimMemory(
+    _env: JNIEnv,
+    _cls: JClass,
+    level: JInt,
+) {
+    with_app((), |app| {
+        // TRIM_MEMORY_RUNNING_CRITICAL = 15, TRIM_MEMORY_COMPLETE = 80, TRIM_MEMORY_UI_HIDDEN = 20
+        let keep = if level >= 15 && level < 20 || level >= 60 {
+            4
+        } else {
+            8
+        };
+        let before = app.engine.scene.undo_count();
+        app.engine.scene.trim_undo_keep(keep);
+        let after = app.engine.scene.undo_count();
+        if after < before {
+            log_info(&format!("onTrimMemory({level}): trimmed undo stack {before} -> {after}"));
+            app.engine.mark_dirty();
         }
     });
 }

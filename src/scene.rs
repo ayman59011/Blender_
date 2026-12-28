@@ -1,5 +1,6 @@
 use crate::math::{Aabb, Mat4, Quat, Vec3};
 use crate::mesh::Mesh;
+use std::sync::Arc;
 
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct Transform {
@@ -47,7 +48,7 @@ impl Default for Material {
 pub struct SceneObject {
     pub id: u32,
     pub name: String,
-    pub mesh: Mesh,
+    pub mesh: Arc<Mesh>,
     pub transform: Transform,
     pub material: Material,
     pub visible: bool,
@@ -56,6 +57,12 @@ pub struct SceneObject {
 impl SceneObject {
     pub fn world_bounds(&self) -> Aabb {
         self.mesh.world_bounds(self.transform.to_mat4())
+    }
+
+    /// Copy-on-Write mutable access to mesh geometry so untouched Undo snapshots share memory.
+    #[inline]
+    pub fn mesh_mut(&mut self) -> &mut Mesh {
+        Arc::make_mut(&mut self.mesh)
     }
 }
 
@@ -214,6 +221,22 @@ impl Scene {
         !self.redo_stack.is_empty()
     }
 
+    pub fn undo_count(&self) -> usize {
+        self.undo_stack.len()
+    }
+
+    /// Trims oldest Undo snapshots under Android memory pressure.
+    pub fn trim_undo_keep(&mut self, max_keep: usize) {
+        if self.undo_stack.len() > max_keep {
+            let drop_n = self.undo_stack.len() - max_keep;
+            self.undo_stack.drain(0..drop_n);
+        }
+        if self.redo_stack.len() > max_keep {
+            let drop_n = self.redo_stack.len() - max_keep;
+            self.redo_stack.drain(0..drop_n);
+        }
+    }
+
     pub fn add_object_no_undo(&mut self, base_name: &str, mesh: Mesh) -> u32 {
         let id = self.next_id;
         self.next_id += 1;
@@ -230,7 +253,7 @@ impl Scene {
         let obj = SceneObject {
             id,
             name,
-            mesh,
+            mesh: Arc::new(mesh),
             transform: Transform::default(),
             material: Material::default(),
             visible: true,

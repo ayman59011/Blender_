@@ -1,6 +1,7 @@
 package com.blenderrs.app;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Intent;
 import android.database.Cursor;
 import android.graphics.Color;
@@ -9,8 +10,6 @@ import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.Handler;
-import android.os.Looper;
 import android.provider.OpenableColumns;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -57,6 +56,8 @@ public class MainActivity extends Activity {
     private TextView transformReadout;
     private TextView orthoBtn;
     private TextView gridBtn;
+    private TextView undoBtn;
+    private TextView redoBtn;
     private TextView panelToggleBtn;
 
     private TextView[] shadingBtns = new TextView[4];
@@ -71,14 +72,9 @@ public class MainActivity extends Activity {
     private float curRoughness = 0.45f;
     private String pendingExportObj = null;
 
-    private final Handler uiHandler = new Handler(Looper.getMainLooper());
-    private final Runnable refreshTask = new Runnable() {
-        @Override
-        public void run() {
-            pollState();
-            uiHandler.postDelayed(this, 350);
-        }
-    };
+    // Diff cache so Outliner views are only rebuilt when object structure or selection changes
+    private String lastOutlinerSignature = "";
+    private String lastShownGlError = "";
 
     private static final float[][] COLOR_SWATCHES = new float[][]{
             {0.80f, 0.80f, 0.82f}, // Blender Grey
@@ -98,9 +94,9 @@ public class MainActivity extends Activity {
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(0xFF1F2023);
 
-        // 1. Fullscreen OpenGL ES 3.0 viewport powered by Rust
+        // 1. Fullscreen OpenGL ES 3.0 viewport powered by Rust (RENDERMODE_WHEN_DIRTY)
         glView = new BlenderGLSurfaceView(this);
-        glView.setOnInteractionFinished(this::pollState);
+        glView.setOnInteractionFinished(this::syncState);
         root.addView(glView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
@@ -147,16 +143,25 @@ public class MainActivity extends Activity {
         super.onResume();
         glView.onResume();
         applyImmersiveMode();
-        uiHandler.post(refreshTask);
+        glView.requestRender();
+        syncState();
     }
 
     @Override
     protected void onPause() {
-        uiHandler.removeCallbacks(refreshTask);
         glView.onPause();
         super.onPause();
     }
 
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (glView != null) {
+            glView.queueEvent(() -> NativeBridge.onTrimMemory(level));
+        }
+    }
+
+    @SuppressWarnings("deprecation")
     private void applyImmersiveMode() {
         if (Build.VERSION.SDK_INT >= 30) {
             WindowInsetsController c = getWindow().getInsetsController();
@@ -171,6 +176,14 @@ public class MainActivity extends Activity {
                             | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
             );
         }
+    }
+
+    private void runAndSync(Runnable glAction) {
+        glView.queueRenderAction(() -> {
+            glAction.run();
+            final String json = NativeBridge.getStateJson();
+            runOnUiThread(() -> applyStateJson(json));
+        });
     }
 
     private View buildTopBar() {
@@ -198,12 +211,7 @@ public class MainActivity extends Activity {
         for (int i = 0; i < 4; i++) {
             final int mode = i;
             TextView b = chipButton(shadeNames[i], COL_BTN, COL_TEXT);
-            b.setOnClickListener(v -> {
-                glView.queueEvent(() -> {
-                    NativeBridge.setShadingMode(mode);
-                    runOnUiThread(this::pollState);
-                });
-            });
+            b.setOnClickListener(v -> runAndSync(() -> NativeBridge.setShadingMode(mode)));
             shadingBtns[i] = b;
             row.addView(b);
         }
@@ -216,45 +224,30 @@ public class MainActivity extends Activity {
         for (int i = 0; i < camLabels.length; i++) {
             final int p = camIds[i];
             TextView b = chipButton(camLabels[i], COL_BTN, COL_TEXT);
-            b.setOnClickListener(v -> glView.queueEvent(() -> NativeBridge.setCameraPreset(p)));
+            b.setOnClickListener(v -> glView.queueRenderAction(() -> NativeBridge.setCameraPreset(p)));
             row.addView(b);
         }
 
         orthoBtn = chipButton("Persp", COL_BTN, COL_TEXT);
-        orthoBtn.setOnClickListener(v -> glView.queueEvent(() -> {
-            NativeBridge.toggleOrtho();
-            runOnUiThread(this::pollState);
-        }));
+        orthoBtn.setOnClickListener(v -> runAndSync(NativeBridge::toggleOrtho));
         row.addView(orthoBtn);
 
         gridBtn = chipButton("Grid", COL_BTN, COL_TEXT);
-        gridBtn.setOnClickListener(v -> glView.queueEvent(() -> {
-            NativeBridge.toggleGrid();
-            runOnUiThread(this::pollState);
-        }));
+        gridBtn.setOnClickListener(v -> runAndSync(NativeBridge::toggleGrid));
         row.addView(gridBtn);
 
         TextView lightBtn = chipButton("Light", COL_BTN, COL_TEXT);
-        lightBtn.setOnClickListener(v -> glView.queueEvent(() -> {
-            NativeBridge.cycleLight();
-            runOnUiThread(this::pollState);
-        }));
+        lightBtn.setOnClickListener(v -> runAndSync(NativeBridge::cycleLight));
         row.addView(lightBtn);
 
         addDivider(row, true);
 
-        TextView undoBtn = chipButton("Undo", COL_BTN, COL_TEXT);
-        undoBtn.setOnClickListener(v -> glView.queueEvent(() -> {
-            NativeBridge.undo();
-            runOnUiThread(this::pollState);
-        }));
+        undoBtn = chipButton("Undo", COL_BTN, COL_TEXT);
+        undoBtn.setOnClickListener(v -> runAndSync(NativeBridge::undo));
         row.addView(undoBtn);
 
-        TextView redoBtn = chipButton("Redo", COL_BTN, COL_TEXT);
-        redoBtn.setOnClickListener(v -> glView.queueEvent(() -> {
-            NativeBridge.redo();
-            runOnUiThread(this::pollState);
-        }));
+        redoBtn = chipButton("Redo", COL_BTN, COL_TEXT);
+        redoBtn.setOnClickListener(v -> runAndSync(NativeBridge::redo));
         row.addView(redoBtn);
 
         addDivider(row, true);
@@ -273,7 +266,10 @@ public class MainActivity extends Activity {
             boolean show = rightDrawer.getVisibility() != View.VISIBLE;
             rightDrawer.setVisibility(show ? View.VISIBLE : View.GONE);
             panelToggleBtn.setText(show ? "Close" : "Inspector");
-            pollState();
+            if (show) {
+                lastOutlinerSignature = "";
+                syncState();
+            }
         });
         row.addView(panelToggleBtn);
 
@@ -302,10 +298,7 @@ public class MainActivity extends Activity {
         for (int i = 0; i < tools.length; i++) {
             final int mode = i;
             TextView b = railButton(tools[i], COL_BTN, COL_TEXT);
-            b.setOnClickListener(v -> glView.queueEvent(() -> {
-                NativeBridge.setToolMode(mode);
-                runOnUiThread(this::pollState);
-            }));
+            b.setOnClickListener(v -> runAndSync(() -> NativeBridge.setToolMode(mode)));
             toolBtns[i] = b;
             rail.addView(b);
         }
@@ -317,10 +310,7 @@ public class MainActivity extends Activity {
         for (int i = 0; i < 4; i++) {
             final int a = i;
             TextView b = railButton(axes[i], COL_BTN, axisColors[i]);
-            b.setOnClickListener(v -> glView.queueEvent(() -> {
-                NativeBridge.setAxisConstraint(a);
-                runOnUiThread(this::pollState);
-            }));
+            b.setOnClickListener(v -> runAndSync(() -> NativeBridge.setAxisConstraint(a)));
             axisBtns[i] = b;
             rail.addView(b);
         }
@@ -328,7 +318,7 @@ public class MainActivity extends Activity {
         addDivider(rail, false);
 
         TextView fitBtn = railButton("FIT", 0xFF343A46, COL_TEXT);
-        fitBtn.setOnClickListener(v -> glView.queueEvent(NativeBridge::frameAll));
+        fitBtn.setOnClickListener(v -> glView.queueRenderAction(NativeBridge::frameAll));
         rail.addView(fitBtn);
 
         TextView addQuick = railButton("+", COL_ORANGE, 0xFF1A1B1E);
@@ -336,7 +326,8 @@ public class MainActivity extends Activity {
         addQuick.setOnClickListener(v -> {
             rightDrawer.setVisibility(View.VISIBLE);
             panelToggleBtn.setText("Close");
-            pollState();
+            lastOutlinerSignature = "";
+            syncState();
         });
         rail.addView(addQuick);
 
@@ -378,10 +369,7 @@ public class MainActivity extends Activity {
         // Add Primitives
         content.addView(sectionHeader("+ ADD PRIMITIVE"));
         String[] primNames = {"Cube", "UV Sphere", "Icosphere", "Cylinder", "Cone", "Torus", "Plane"};
-        content.addView(buttonGrid(primNames, 2, (idx) -> glView.queueEvent(() -> {
-            NativeBridge.addPrimitive(idx);
-            runOnUiThread(this::pollState);
-        }), COL_BTN));
+        content.addView(buttonGrid(primNames, 2, (idx) -> runAndSync(() -> NativeBridge.addPrimitive(idx)), COL_BTN));
 
         // Edit / Mesh Ops
         content.addView(sectionHeader("EDIT / MESH OPS"));
@@ -395,22 +383,20 @@ public class MainActivity extends Activity {
         int[] editActions = {0, 1, 2, 9, 7, 3, 10, 11, 4, 8};
         content.addView(buttonGrid(editNames, 2, (idx) -> {
             final int act = editActions[idx];
-            glView.queueEvent(() -> {
-                String res = NativeBridge.editAction(act);
+            glView.queueRenderAction(() -> {
+                final String res = NativeBridge.editAction(act);
+                final String json = NativeBridge.getStateJson();
                 runOnUiThread(() -> {
                     if (res != null && res.startsWith("ERR:")) {
-                        toast(res.substring(4));
+                        showErrorDialog("Edit Action Failed", res.substring(4));
                     }
-                    pollState();
+                    applyStateJson(json);
                 });
             });
         }, 0xFF2D323A));
 
         TextView delBtn = fullWidthButton("Delete Selected", 0xFF6B2A2A, 0xFFFFD8D8);
-        delBtn.setOnClickListener(v -> glView.queueEvent(() -> {
-            NativeBridge.editAction(6);
-            runOnUiThread(this::pollState);
-        }));
+        delBtn.setOnClickListener(v -> runAndSync(() -> NativeBridge.editAction(6)));
         content.addView(delBtn);
 
         // Material
@@ -429,7 +415,7 @@ public class MainActivity extends Activity {
             sw.setLayoutParams(slp);
             sw.setOnClickListener(v -> {
                 curColor = new float[]{c[0], c[1], c[2]};
-                pushMaterial();
+                pushMaterial(true);
             });
             if (i < 4) swatchRow1.addView(sw);
             else swatchRow2.addView(sw);
@@ -440,23 +426,43 @@ public class MainActivity extends Activity {
         content.addView(smallLabel("Metallic"));
         metallicBar = new SeekBar(this);
         metallicBar.setMax(100);
-        metallicBar.setOnSeekBarChangeListener(new SimpleSeekListener(p -> {
-            if (!updatingSliders) {
-                curMetallic = p / 100f;
-                pushMaterial();
+        metallicBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onStartTrackingTouch(SeekBar seekBar) {
+                if (!updatingSliders) {
+                    glView.queueEvent(NativeBridge::pushMaterialUndo);
+                }
             }
-        }));
+            @Override
+            public void onProgressChanged(SeekBar seekBar, int p, boolean fromUser) {
+                if (!updatingSliders && fromUser) {
+                    curMetallic = p / 100f;
+                    pushMaterial(false);
+                }
+            }
+            @Override public void onStopTrackingTouch(SeekBar seekBar) { syncState(); }
+        });
         content.addView(metallicBar);
 
         content.addView(smallLabel("Roughness"));
         roughnessBar = new SeekBar(this);
         roughnessBar.setMax(100);
-        roughnessBar.setOnSeekBarChangeListener(new SimpleSeekListener(p -> {
-            if (!updatingSliders) {
-                curRoughness = Math.max(0.05f, p / 100f);
-                pushMaterial();
+        roughnessBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onStartTrackingTouch(SeekBar seekBar) {
+                if (!updatingSliders) {
+                    glView.queueEvent(NativeBridge::pushMaterialUndo);
+                }
             }
-        }));
+            @Override
+            public void onProgressChanged(SeekBar seekBar, int p, boolean fromUser) {
+                if (!updatingSliders && fromUser) {
+                    curRoughness = Math.max(0.05f, p / 100f);
+                    pushMaterial(false);
+                }
+            }
+            @Override public void onStopTrackingTouch(SeekBar seekBar) { syncState(); }
+        });
         content.addView(roughnessBar);
 
         scroll.addView(content);
@@ -498,16 +504,25 @@ public class MainActivity extends Activity {
         return bar;
     }
 
-    private void pushMaterial() {
+    private void pushMaterial(boolean recordUndo) {
         final float r = curColor[0], g = curColor[1], b = curColor[2];
         final float m = curMetallic, ro = curRoughness;
-        glView.queueEvent(() -> NativeBridge.setMaterial(r, g, b, m, ro));
+        glView.queueRenderAction(() -> {
+            if (recordUndo) {
+                NativeBridge.pushMaterialUndo();
+            }
+            NativeBridge.setMaterial(r, g, b, m, ro);
+            if (recordUndo) {
+                final String json = NativeBridge.getStateJson();
+                runOnUiThread(() -> applyStateJson(json));
+            }
+        });
     }
 
-    private void pollState() {
+    private void syncState() {
         if (glView == null) return;
         glView.queueEvent(() -> {
-            String json = NativeBridge.getStateJson();
+            final String json = NativeBridge.getStateJson();
             runOnUiThread(() -> applyStateJson(json));
         });
     }
@@ -520,6 +535,8 @@ public class MainActivity extends Activity {
             int axis = s.optInt("axis", 0);
             boolean ortho = s.optBoolean("ortho", false);
             boolean grid = s.optBoolean("grid", true);
+            boolean canUndo = s.optBoolean("canUndo", false);
+            boolean canRedo = s.optBoolean("canRedo", false);
             int verts = s.optInt("verts", 0);
             int tris = s.optInt("tris", 0);
             int count = s.optInt("count", 0);
@@ -531,6 +548,11 @@ public class MainActivity extends Activity {
                     "Obj:%d  Verts:%d  Tris:%d  [%s]  %d FPS",
                     count, verts, tris, selName.isEmpty() ? "-" : selName, fps));
             statusText.setText(status);
+
+            if (status.startsWith("GL Error:") && !status.equals(lastShownGlError)) {
+                lastShownGlError = status;
+                showErrorDialog("OpenGL ES Error", status);
+            }
 
             for (int i = 0; i < 4; i++) {
                 highlightChip(shadingBtns[i], i == shading);
@@ -550,6 +572,8 @@ public class MainActivity extends Activity {
             orthoBtn.setText(ortho ? "Ortho" : "Persp");
             highlightChip(orthoBtn, ortho);
             highlightChip(gridBtn, grid);
+            undoBtn.setAlpha(canUndo ? 1.0f : 0.42f);
+            redoBtn.setAlpha(canRedo ? 1.0f : 0.42f);
 
             // Update drawer details only when visible
             if (rightDrawer.getVisibility() == View.VISIBLE) {
@@ -579,15 +603,19 @@ public class MainActivity extends Activity {
 
                 int selId = s.optInt("selId", -1);
                 JSONArray objs = s.optJSONArray("objects");
-                outlinerList.removeAllViews();
-                if (objs != null) {
-                    for (int i = 0; i < objs.length(); i++) {
-                        JSONObject o = objs.getJSONObject(i);
-                        int oid = o.optInt("id");
-                        String oname = o.optString("name");
-                        boolean vis = o.optBoolean("vis", true);
-                        int otris = o.optInt("tris", 0);
-                        outlinerList.addView(buildOutlinerRow(oid, oname, vis, otris, oid == selId));
+                String sig = selId + "|" + (objs == null ? "" : objs.toString());
+                if (!sig.equals(lastOutlinerSignature)) {
+                    lastOutlinerSignature = sig;
+                    outlinerList.removeAllViews();
+                    if (objs != null) {
+                        for (int i = 0; i < objs.length(); i++) {
+                            JSONObject o = objs.getJSONObject(i);
+                            int oid = o.optInt("id");
+                            String oname = o.optString("name");
+                            boolean vis = o.optBoolean("vis", true);
+                            int otris = o.optInt("tris", 0);
+                            outlinerList.addView(buildOutlinerRow(oid, oname, vis, otris, oid == selId));
+                        }
                     }
                 }
             }
@@ -611,10 +639,7 @@ public class MainActivity extends Activity {
         label.setTextColor(selected ? COL_ORANGE : (visible ? COL_TEXT : COL_MUTED));
         label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
         label.setSingleLine(true);
-        label.setOnClickListener(v -> glView.queueEvent(() -> {
-            NativeBridge.selectObject(id);
-            runOnUiThread(this::pollState);
-        }));
+        label.setOnClickListener(v -> runAndSync(() -> NativeBridge.selectObject(id)));
         row.addView(label, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         TextView eye = new TextView(this);
@@ -622,10 +647,7 @@ public class MainActivity extends Activity {
         eye.setTextColor(visible ? COL_GREEN : COL_MUTED);
         eye.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
         eye.setPadding(dp(6), dp(2), dp(6), dp(2));
-        eye.setOnClickListener(v -> glView.queueEvent(() -> {
-            NativeBridge.toggleVisibility(id);
-            runOnUiThread(this::pollState);
-        }));
+        eye.setOnClickListener(v -> runAndSync(() -> NativeBridge.toggleVisibility(id)));
         row.addView(eye);
         return row;
     }
@@ -668,7 +690,7 @@ public class MainActivity extends Activity {
                     toast("Exported OBJ successfully");
                 }
             } catch (Exception e) {
-                toast("Export failed: " + e.getMessage());
+                showErrorDialog("Export Failed", String.valueOf(e.getMessage()));
             } finally {
                 pendingExportObj = null;
             }
@@ -690,19 +712,20 @@ public class MainActivity extends Activity {
                     }
                 }
                 final byte[] bytes = bos.toByteArray();
-                glView.queueEvent(() -> {
-                    String res = NativeBridge.importFile(fileName, bytes);
+                glView.queueRenderAction(() -> {
+                    final String res = NativeBridge.importFile(fileName, bytes);
+                    final String json = NativeBridge.getStateJson();
                     runOnUiThread(() -> {
                         if (res != null && res.startsWith("ERR:")) {
-                            toast(res.substring(4));
+                            showErrorDialog("Import Failed", res.substring(4));
                         } else {
                             toast(res);
                         }
-                        pollState();
+                        applyStateJson(json);
                     });
                 });
             } catch (Exception e) {
-                runOnUiThread(() -> toast("Import failed: " + e.getMessage()));
+                runOnUiThread(() -> showErrorDialog("Import Failed", String.valueOf(e.getMessage())));
             }
         }).start();
     }
@@ -723,6 +746,15 @@ public class MainActivity extends Activity {
     }
 
     // --- UI Helpers ---
+
+    private void showErrorDialog(String title, String message) {
+        if (isFinishing() || isDestroyed()) return;
+        new AlertDialog.Builder(this)
+                .setTitle(title)
+                .setMessage(message)
+                .setPositiveButton("OK", null)
+                .show();
+    }
 
     private void highlightChip(TextView v, boolean active) {
         if (v == null) return;
@@ -857,13 +889,5 @@ public class MainActivity extends Activity {
 
     private interface IntCallback {
         void call(int idx);
-    }
-
-    private static class SimpleSeekListener implements SeekBar.OnSeekBarChangeListener {
-        private final IntCallback cb;
-        SimpleSeekListener(IntCallback cb) { this.cb = cb; }
-        @Override public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) { cb.call(progress); }
-        @Override public void onStartTrackingTouch(SeekBar seekBar) {}
-        @Override public void onStopTrackingTouch(SeekBar seekBar) {}
     }
 }

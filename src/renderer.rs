@@ -83,6 +83,7 @@ pub struct Renderer {
     gizmo_vao: GLuint,
     gizmo_vbo: GLuint,
     gizmo_count: GLsizei,
+    last_gizmo_highlight: Option<i32>,
 
     triad_vao: GLuint,
     triad_vbo: GLuint,
@@ -260,11 +261,12 @@ void main() {
 const OUTLINE_VS: &str = r#"#version 300 es
 precision highp float;
 layout(location = 0) in vec3 aPos;
-layout(location = 1) in vec3 aNormal;
+layout(location = 3) in vec3 aOutlineNormal;
 uniform mat4 uMvp;
 uniform float uThickness;
 void main() {
-    vec3 expanded = aPos + normalize(aNormal) * uThickness;
+    vec3 n = length(aOutlineNormal) > 1e-5 ? normalize(aOutlineNormal) : vec3(0.0, 1.0, 0.0);
+    vec3 expanded = aPos + n * uThickness;
     gl_Position = uMvp * vec4(expanded, 1.0);
 }
 "#;
@@ -479,6 +481,7 @@ impl Renderer {
             gizmo_vao,
             gizmo_vbo,
             gizmo_count,
+            last_gizmo_highlight: Some(-1),
             triad_vao,
             triad_vbo,
             triad_count,
@@ -524,6 +527,8 @@ impl Renderer {
             glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, stride, (3 * size_of::<f32>()) as *const c_void);
             glEnableVertexAttribArray(2);
             glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, stride, (6 * size_of::<f32>()) as *const c_void);
+            glEnableVertexAttribArray(3);
+            glVertexAttribPointer(3, 3, GL_FLOAT, GL_FALSE, stride, (8 * size_of::<f32>()) as *const c_void);
             glBindVertexArray(0);
 
             // Wireframe VAO sharing vertex buffer, with edge index buffer
@@ -768,15 +773,19 @@ impl Renderer {
                             None
                         }
                     });
-                    let gdata = build_gizmo_data(highlight);
-                    glBindBuffer(GL_ARRAY_BUFFER, self.gizmo_vbo);
-                    glBufferData(
-                        GL_ARRAY_BUFFER,
-                        (gdata.len() * size_of::<f32>()) as GLsizeiptr,
-                        gdata.as_ptr() as *const c_void,
-                        GL_DYNAMIC_DRAW,
-                    );
-                    self.gizmo_count = (gdata.len() / 7) as GLsizei;
+                    let h_key = highlight.map(|a| a as i32);
+                    if self.last_gizmo_highlight != h_key {
+                        let gdata = build_gizmo_data(highlight);
+                        glBindBuffer(GL_ARRAY_BUFFER, self.gizmo_vbo);
+                        glBufferData(
+                            GL_ARRAY_BUFFER,
+                            (gdata.len() * size_of::<f32>()) as GLsizeiptr,
+                            gdata.as_ptr() as *const c_void,
+                            GL_DYNAMIC_DRAW,
+                        );
+                        self.gizmo_count = (gdata.len() / 7) as GLsizei;
+                        self.last_gizmo_highlight = h_key;
+                    }
 
                     let len = engine.gizmo_length();
                     let gmodel =

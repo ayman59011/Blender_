@@ -7,15 +7,19 @@ pub struct Vertex {
     pub pos: [f32; 3],
     pub normal: [f32; 3],
     pub uv: [f32; 2],
+    /// Averaged position-grouped normal used to extrude crack-free selection outlines.
+    pub outline_normal: [f32; 3],
 }
 
 impl Vertex {
     #[inline]
     pub fn new(pos: Vec3, normal: Vec3, uv: Vec2) -> Self {
+        let n = normal.to_array();
         Self {
             pos: pos.to_array(),
-            normal: normal.to_array(),
+            normal: n,
             uv: [uv.x, uv.y],
+            outline_normal: n,
         }
     }
 
@@ -61,6 +65,7 @@ impl Mesh {
             revision: 1,
         };
         m.rebuild_wire_indices();
+        m.compute_outline_normals();
         m
     }
 
@@ -104,6 +109,60 @@ impl Mesh {
         self.wire_indices = out;
     }
 
+    /// Computes watertight, position-averaged outward normals for selection silhouette extrusion
+    /// so hard-edged flat-shaded meshes (cubes, cones, icospheres) don't crack at corners.
+    pub fn compute_outline_normals(&mut self) {
+        use std::collections::HashMap;
+        let b = self.bounds();
+        let scale = b.radius().max(1e-3);
+        let eps = (scale * 1e-4).max(1e-6);
+        let inv = 1.0 / eps;
+
+        let key_of = |p: [f32; 3]| -> (i64, i64, i64) {
+            (
+                (p[0] * inv).round() as i64,
+                (p[1] * inv).round() as i64,
+                (p[2] * inv).round() as i64,
+            )
+        };
+
+        let mut accum: HashMap<(i64, i64, i64), Vec3> = HashMap::new();
+        for tri in self.indices.chunks_exact(3) {
+            let (i0, i1, i2) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
+            if i0 >= self.vertices.len() || i1 >= self.vertices.len() || i2 >= self.vertices.len() {
+                continue;
+            }
+            let p = [
+                self.vertices[i0].position(),
+                self.vertices[i1].position(),
+                self.vertices[i2].position(),
+            ];
+            let fn_area = (p[1] - p[0]).cross(p[2] - p[0]);
+            if fn_area.length_sq() < 1e-12 {
+                continue;
+            }
+            let fn_dir = fn_area.normalized();
+            let ids = [i0, i1, i2];
+            for c in 0..3 {
+                let e1 = (p[(c + 1) % 3] - p[c]).normalized_or(Vec3::X);
+                let e2 = (p[(c + 2) % 3] - p[c]).normalized_or(Vec3::Y);
+                let angle = e1.dot(e2).clamp(-1.0, 1.0).acos();
+                let k = key_of(self.vertices[ids[c]].pos);
+                *accum.entry(k).or_insert(Vec3::ZERO) += fn_dir * angle;
+            }
+        }
+
+        for v in &mut self.vertices {
+            let k = key_of(v.pos);
+            let n = accum
+                .get(&k)
+                .copied()
+                .map(|a| a.normalized_or(v.norm()))
+                .unwrap_or_else(|| v.norm());
+            v.outline_normal = n.to_array();
+        }
+    }
+
     pub fn recompute_normals(&mut self) {
         if self.smooth_shaded {
             self.compute_smooth_normals();
@@ -129,11 +188,12 @@ impl Mesh {
             accum[i1] += n;
             accum[i2] += n;
         }
-        for (v, n) in self.vertices.iter_mut().zip(accum.into_iter()) {
+        for (v, n) in self.vertices.iter_mut().zip(accum) {
             let nn = n.normalized_or(Vec3::Y);
             v.normal = nn.to_array();
         }
         self.smooth_shaded = true;
+        self.compute_outline_normals();
     }
 
     /// Converts indexed triangles to unshared vertices with crisp flat face normals.
@@ -153,9 +213,9 @@ impl Mesh {
                 .normalized_or(Vec3::Y)
                 .to_array();
             let base = new_verts.len() as u32;
-            new_verts.push(Vertex { normal: n, ..v0 });
-            new_verts.push(Vertex { normal: n, ..v1 });
-            new_verts.push(Vertex { normal: n, ..v2 });
+            new_verts.push(Vertex { normal: n, outline_normal: n, ..v0 });
+            new_verts.push(Vertex { normal: n, outline_normal: n, ..v1 });
+            new_verts.push(Vertex { normal: n, outline_normal: n, ..v2 });
             new_indices.push(base);
             new_indices.push(base + 1);
             new_indices.push(base + 2);
@@ -164,6 +224,7 @@ impl Mesh {
         self.indices = new_indices;
         self.smooth_shaded = false;
         self.rebuild_wire_indices();
+        self.compute_outline_normals();
     }
 
     pub fn set_shading(&mut self, smooth: bool) {
@@ -243,6 +304,7 @@ impl Mesh {
                     pos: corners[i],
                     normal: *n,
                     uv: uvs[i],
+                    outline_normal: *n,
                 });
             }
             indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);

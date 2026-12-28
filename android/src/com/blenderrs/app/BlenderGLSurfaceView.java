@@ -32,11 +32,18 @@ public class BlenderGLSurfaceView extends GLSurfaceView {
                 NativeBridge.onDrawFrame();
             }
         });
-        setRenderMode(GLSurfaceView.RENDERMODE_CONTINUOUSLY);
+        // Render only when dirty to save battery and prevent thermal throttling while idle.
+        setRenderMode(GLSurfaceView.RENDERMODE_WHEN_DIRTY);
     }
 
     public void setOnInteractionFinished(Runnable cb) {
         this.onInteractionFinished = cb;
+    }
+
+    /** Queues work on the GL thread and triggers a single redraw. */
+    public void queueRenderAction(Runnable action) {
+        queueEvent(action);
+        requestRender();
     }
 
     @Override
@@ -51,7 +58,7 @@ public class BlenderGLSurfaceView extends GLSurfaceView {
             final float y2 = event.getY(1);
             final boolean start = !twoFingerActive || action == MotionEvent.ACTION_POINTER_DOWN;
             twoFingerActive = true;
-            queueEvent(() -> NativeBridge.onTouchTwoFinger(x1, y1, x2, y2, start));
+            queueRenderAction(() -> NativeBridge.onTouchTwoFinger(x1, y1, x2, y2, start));
             return true;
         }
 
@@ -61,19 +68,19 @@ public class BlenderGLSurfaceView extends GLSurfaceView {
         switch (action) {
             case MotionEvent.ACTION_DOWN:
                 twoFingerActive = false;
-                queueEvent(() -> NativeBridge.onTouchDown(x, y));
+                queueRenderAction(() -> NativeBridge.onTouchDown(x, y));
                 return true;
 
             case MotionEvent.ACTION_MOVE:
                 if (!twoFingerActive) {
-                    queueEvent(() -> NativeBridge.onTouchMove(x, y));
+                    queueRenderAction(() -> NativeBridge.onTouchMove(x, y));
                 }
                 return true;
 
             case MotionEvent.ACTION_POINTER_UP:
                 if (twoFingerActive && count <= 2) {
                     twoFingerActive = false;
-                    queueEvent(NativeBridge::onTouchTwoFingerEnd);
+                    queueRenderAction(NativeBridge::onTouchTwoFingerEnd);
                 }
                 return true;
 
@@ -81,7 +88,7 @@ public class BlenderGLSurfaceView extends GLSurfaceView {
             case MotionEvent.ACTION_CANCEL:
                 final boolean wasTwo = twoFingerActive;
                 twoFingerActive = false;
-                queueEvent(() -> {
+                queueRenderAction(() -> {
                     if (wasTwo) {
                         NativeBridge.onTouchTwoFingerEnd();
                     } else {

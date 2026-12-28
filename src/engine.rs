@@ -38,12 +38,12 @@ pub struct Engine {
     pub light_preset: LightPreset,
     pub show_grid: bool,
     pub status_message: String,
+    pub state_version: u64,
 
     drag_mode: DragMode,
     down_pos: Vec2,
     last_pos: Vec2,
     moved_during_touch: bool,
-    transform_start: Option<Transform>,
     drag_undo_pushed: bool,
     last_two_dist: f32,
     last_two_mid: Vec2,
@@ -61,11 +61,11 @@ impl Default for Engine {
             light_preset: LightPreset::Studio,
             show_grid: true,
             status_message: "Ready".to_string(),
+            state_version: 1,
             drag_mode: DragMode::None,
             down_pos: Vec2::ZERO,
             last_pos: Vec2::ZERO,
             moved_during_touch: false,
-            transform_start: None,
             drag_undo_pushed: false,
             last_two_dist: 0.0,
             last_two_mid: Vec2::ZERO,
@@ -75,6 +75,11 @@ impl Default for Engine {
 }
 
 impl Engine {
+    #[inline]
+    pub fn mark_dirty(&mut self) {
+        self.state_version = self.state_version.wrapping_add(1);
+    }
+
     pub fn resize(&mut self, w: f32, h: f32) {
         self.camera.width = w.max(1.0);
         self.camera.height = h.max(1.0);
@@ -110,10 +115,8 @@ impl Engine {
         for (axis, dir) in axes {
             let end = origin + dir * len;
             let (_, seg_u, dist) = ray.closest_to_segment(origin, end);
-            if seg_u > 0.12 && dist < threshold {
-                if best.is_none_or(|b| dist < b.1) {
-                    best = Some((axis, dist));
-                }
+            if seg_u > 0.12 && dist < threshold && best.is_none_or(|b| dist < b.1) {
+                best = Some((axis, dist));
             }
         }
         best.map(|b| b.0)
@@ -178,24 +181,20 @@ impl Engine {
 
         if let Some(axis) = self.hit_test_gizmo(x, y) {
             self.drag_mode = DragMode::Transform { axis };
-            self.transform_start = self.scene.selected().map(|o| o.transform);
             return;
         }
 
-        // If user explicitly locked an axis in Move/Rotate/Scale mode, dragging orbits ONLY if touch started off-selection?
-        // Actually intuitive mobile UX: drag gizmo arrow to transform, OR use axis lock chips + drag on selected object!
+        // Intuitive mobile UX: drag gizmo arrow to transform, OR use axis lock chips + drag on selected object!
         if self.tool != ToolMode::Select && self.axis != AxisConstraint::All {
             if let Some(picked) = self.pick_object(x, y) {
                 if Some(picked) == self.scene.selected_id {
                     self.drag_mode = DragMode::Transform { axis: self.axis };
-                    self.transform_start = self.scene.selected().map(|o| o.transform);
                     return;
                 }
             }
         }
 
         self.drag_mode = DragMode::Orbit;
-        self.transform_start = None;
     }
 
     pub fn touch_move(&mut self, x: f32, y: f32) {
@@ -221,6 +220,7 @@ impl Engine {
                     self.drag_undo_pushed = true;
                 }
                 self.apply_drag_transform(axis, dx, dy);
+                self.mark_dirty();
             }
             DragMode::None => {}
         }
@@ -233,13 +233,14 @@ impl Engine {
                 if let Some(name) = self.scene.find(hit_id).map(|o| o.name.clone()) {
                     self.status_message = format!("Selected: {name}");
                 }
+                self.mark_dirty();
             } else if self.tool == ToolMode::Select {
                 self.scene.selected_id = None;
                 self.status_message = "Deselected".to_string();
+                self.mark_dirty();
             }
         }
         self.drag_mode = DragMode::None;
-        self.transform_start = None;
         self.two_finger_active = false;
     }
 
@@ -366,9 +367,10 @@ impl Engine {
             let text = std::str::from_utf8(bytes)
                 .map_err(|_| "OBJ file is not valid UTF-8 text".to_string())?;
             format_obj::parse_obj(text)?
-        } else if lower.ends_with(".glb") || lower.ends_with(".gltf") {
-            format_gltf::parse_gltf_or_glb(bytes)?
-        } else if bytes.len() >= 4 && &bytes[0..4] == b"glTF" {
+        } else if lower.ends_with(".glb")
+            || lower.ends_with(".gltf")
+            || (bytes.len() >= 4 && &bytes[0..4] == b"glTF")
+        {
             format_gltf::parse_gltf_or_glb(bytes)?
         } else {
             let text = std::str::from_utf8(bytes)
@@ -395,6 +397,7 @@ impl Engine {
         }
         self.camera.frame_bounds(self.scene.scene_bounds());
         self.status_message = format!("Imported {count} object(s) from {name}");
+        self.mark_dirty();
         Ok(count)
     }
 
@@ -407,37 +410,37 @@ impl Engine {
         if self.scene.selected_id.is_none() && action != 5 {
             return Err("No object selected".to_string());
         }
-        match action {
+        let res = match action {
             0 => {
                 // Subdivide
                 self.scene.push_undo();
                 let obj = self.scene.selected_mut().unwrap();
-                edit::subdivide(&mut obj.mesh)?;
+                edit::subdivide(obj.mesh_mut())?;
                 Ok(format!("Subdivided ({} tris)", obj.mesh.tri_count()))
             }
             1 => {
                 // Smooth
                 self.scene.push_undo();
                 let obj = self.scene.selected_mut().unwrap();
-                edit::smooth_vertices(&mut obj.mesh, 0.55, 2);
+                edit::smooth_vertices(obj.mesh_mut(), 0.55, 2);
                 Ok("Applied Laplacian Smooth".to_string())
             }
             2 => {
                 // Mirror X
                 self.scene.push_undo();
                 let obj = self.scene.selected_mut().unwrap();
-                edit::mirror_x(&mut obj.mesh);
+                edit::mirror_x(obj.mesh_mut());
                 Ok("Mirrored on X".to_string())
             }
             3 => {
                 // Recalculate normals
                 self.scene.push_undo();
                 let obj = self.scene.selected_mut().unwrap();
-                obj.mesh.recompute_normals();
+                obj.mesh_mut().recompute_normals();
                 Ok("Normals recalculated".to_string())
             }
             4 => {
-                // Duplicate
+                // Duplicate (shares Arc<Mesh> until edited!)
                 self.scene.duplicate_selected();
                 Ok("Duplicated object".to_string())
             }
@@ -456,7 +459,7 @@ impl Engine {
                 self.scene.push_undo();
                 let obj = self.scene.selected_mut().unwrap();
                 let next = !obj.mesh.smooth_shaded;
-                obj.mesh.set_shading(next);
+                obj.mesh_mut().set_shading(next);
                 Ok(if next { "Shade Smooth" } else { "Shade Flat" }.to_string())
             }
             8 => {
@@ -471,25 +474,29 @@ impl Engine {
                 // Twist Y modifier
                 self.scene.push_undo();
                 let obj = self.scene.selected_mut().unwrap();
-                edit::twist_y(&mut obj.mesh, 0.55);
+                edit::twist_y(obj.mesh_mut(), 0.55);
                 Ok("Applied Twist Y".to_string())
             }
             10 => {
                 // Flip normals
                 self.scene.push_undo();
                 let obj = self.scene.selected_mut().unwrap();
-                edit::flip_normals(&mut obj.mesh);
+                edit::flip_normals(obj.mesh_mut());
                 Ok("Flipped normals".to_string())
             }
             11 => {
                 // Center origin
                 self.scene.push_undo();
                 let obj = self.scene.selected_mut().unwrap();
-                edit::center_origin(&mut obj.mesh);
+                edit::center_origin(obj.mesh_mut());
                 Ok("Centered origin".to_string())
             }
             _ => Err("Unknown edit action".to_string()),
+        };
+        if res.is_ok() {
+            self.mark_dirty();
         }
+        res
     }
 
     pub fn json_escape(s: &str) -> String {
@@ -557,13 +564,14 @@ impl Engine {
 
         format!(
             concat!(
-                "{{\"objects\":{},\"selId\":{},\"selName\":\"{}\",",
+                "{{\"stateVersion\":{},\"objects\":{},\"selId\":{},\"selName\":\"{}\",",
                 "\"pos\":[{:.2},{:.2},{:.2}],\"rot\":[{:.1},{:.1},{:.1}],\"scale\":[{:.2},{:.2},{:.2}],",
                 "\"color\":[{:.3},{:.3},{:.3}],\"metallic\":{:.2},\"roughness\":{:.2},\"smooth\":{},",
                 "\"verts\":{},\"tris\":{},\"count\":{},\"fps\":{:.0},",
                 "\"shading\":{},\"tool\":{},\"axis\":{},\"ortho\":{},\"grid\":{},",
-                "\"canUndo\":{},\"canRedo\":{},\"light\":{},\"status\":\"{}\"}}"
+                "\"canUndo\":{},\"canRedo\":{},\"undoCount\":{},\"light\":{},\"status\":\"{}\"}}"
             ),
+            self.state_version,
             objs,
             sel_id,
             sel_name,
@@ -593,6 +601,7 @@ impl Engine {
             self.show_grid,
             self.scene.can_undo(),
             self.scene.can_redo(),
+            self.scene.undo_count(),
             self.light_preset as i32,
             Self::json_escape(&self.status_message)
         )

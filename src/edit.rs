@@ -111,6 +111,7 @@ pub fn mirror_x(mesh: &mut Mesh) {
     for v in &mut mesh.vertices {
         v.pos[0] = -v.pos[0];
         v.normal[0] = -v.normal[0];
+        v.outline_normal[0] = -v.outline_normal[0];
     }
     for tri in mesh.indices.chunks_exact_mut(3) {
         tri.swap(1, 2);
@@ -125,6 +126,9 @@ pub fn flip_normals(mesh: &mut Mesh) {
         v.normal[0] = -v.normal[0];
         v.normal[1] = -v.normal[1];
         v.normal[2] = -v.normal[2];
+        v.outline_normal[0] = -v.outline_normal[0];
+        v.outline_normal[1] = -v.outline_normal[1];
+        v.outline_normal[2] = -v.outline_normal[2];
     }
     for tri in mesh.indices.chunks_exact_mut(3) {
         tri.swap(1, 2);
