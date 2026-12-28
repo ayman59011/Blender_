@@ -12,6 +12,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.provider.DocumentsContract;
 import android.provider.OpenableColumns;
 import android.text.Editable;
 import android.text.InputType;
@@ -29,12 +30,15 @@ import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
+import android.widget.Spinner;
+import android.widget.ArrayAdapter;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
@@ -42,8 +46,12 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
+import java.util.zip.ZipOutputStream;
 
 public class MainActivity extends Activity {
     private static final int REQ_IMPORT = 1001;
@@ -53,6 +61,10 @@ public class MainActivity extends Activity {
     private static final int REQ_IMPORT_TEX = 1005;
     private static final int REQ_IMPORT_NORM = 1006;
     private static final int REQ_IMPORT_HDR = 1007;
+    private static final int REQ_SAVE_ASSET = 1008;
+    private static final int REQ_IMPORT_FOLDER = 1009;
+    private byte[] pendingExportAsset = null;
+    private String pendingExportName = "scene.glb";
 
     private static final int COL_PANEL = 0xDC222428;
     private static final int COL_PANEL_BORDER = 0xFF3A3E46;
@@ -648,8 +660,8 @@ public class MainActivity extends Activity {
         importBtn.setOnClickListener(v -> launchImportPicker());
         row.addView(importBtn);
 
-        TextView exportBtn = chipButton(Strings.exp() + " OBJ", 0xFF2D5944, 0xFFFFFFFF);
-        exportBtn.setOnClickListener(v -> launchExportObj());
+        TextView exportBtn = chipButton(Strings.exportDialogBtn(), 0xFF2D5944, 0xFFFFFFFF);
+        exportBtn.setOnClickListener(v -> showExportDialog());
         row.addView(exportBtn);
 
         TextView langBtn = chipButton(Strings.langChip(), 0xFF3A3F4A, 0xFFFFFFFF);
@@ -1682,6 +1694,29 @@ public class MainActivity extends Activity {
         lightsEnvSection.addView(fxRow);
 
         content.addView(lightsEnvSection);
+
+        // --- PHASE 11 (v1.2): ASSET I/O & 3D PRINT INSPECTION ---
+        LinearLayout assetIoSection = new LinearLayout(this);
+        assetIoSection.setOrientation(LinearLayout.VERTICAL);
+        assetIoSection.addView(sectionHeader(Strings.secAssetIo()));
+        LinearLayout ioRow1 = new LinearLayout(this);
+        TextView ioExpBtn = chipButton(Strings.exportDialogBtn(), 0xFF2D5944, Color.WHITE);
+        ioExpBtn.setOnClickListener(v -> showExportDialog());
+        TextView ioFldBtn = chipButton(Strings.importFolderBtn(), 0xFF2F486E, Color.WHITE);
+        ioFldBtn.setOnClickListener(v -> launchFolderImport());
+        ioRow1.addView(ioExpBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        ioRow1.addView(ioFldBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        assetIoSection.addView(ioRow1);
+
+        LinearLayout ioRow2 = new LinearLayout(this);
+        TextView ioPrintBtn = chipButton(Strings.printCheckBtn(), 0xFF5A3D22, 0xFFFFE5B8);
+        ioPrintBtn.setOnClickListener(v -> showPrintCheckDialog());
+        TextView ioShareBtn = chipButton(Strings.shareBtn() + " GLB", 0xFF423A68, Color.WHITE);
+        ioShareBtn.setOnClickListener(v -> exportAndShareOrSave(0, false, true, 1.0f, false, true));
+        ioRow2.addView(ioPrintBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        ioRow2.addView(ioShareBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        assetIoSection.addView(ioRow2);
+        content.addView(assetIoSection);
 
         // --- MATERIAL ---
         content.addView(sectionHeader(Strings.secMaterial()));
@@ -2980,7 +3015,245 @@ public class MainActivity extends Activity {
             importTextureFromUri(uri, slot);
         } else if (requestCode == REQ_IMPORT_HDR) {
             importHdrFromUri(uri);
+        } else if (requestCode == REQ_SAVE_ASSET && pendingExportAsset != null) {
+            try (OutputStream os = getContentResolver().openOutputStream(uri)) {
+                if (os != null) {
+                    os.write(pendingExportAsset);
+                    os.flush();
+                    toast(Strings.t("Exported: ", "تم التصدير: ") + pendingExportName);
+                }
+            } catch (Exception e) {
+                showErrorDialog(Strings.errTitle(), String.valueOf(e.getMessage()));
+            } finally {
+                pendingExportAsset = null;
+            }
+        } else if (requestCode == REQ_IMPORT_FOLDER) {
+            importFromFolderTree(uri);
         }
+    }
+
+    private void showExportDialog() {
+        String[] fmts = {"GLB (.glb)", "glTF 2.0 (.gltf)", "Wavefront (.obj)", "Material (.mtl)",
+                "STL Binary (.stl)", "STL ASCII (.stl)", "PLY ASCII (.ply)", "3MF (.3mf)"};
+        String[] exts = {"scene.glb", "scene.gltf", "scene.obj", "scene.mtl",
+                "scene.stl", "scene.stl", "scene.ply", "scene.3mf"};
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(18), dp(10), dp(18), dp(6));
+
+        Spinner fmtSpin = new Spinner(this);
+        ArrayAdapter<String> fa = new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, fmts);
+        fmtSpin.setAdapter(fa);
+        box.addView(fmtSpin);
+
+        String[] units = {"Meters (1.0)", "Centimeters (100x)", "Millimeters (1000x)", "Inches (39.37x)"};
+        float[] uScales = {1.0f, 100.0f, 1000.0f, 39.3701f};
+        Spinner unitSpin = new Spinner(this);
+        unitSpin.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, units));
+        box.addView(unitSpin);
+
+        CheckBox selBox = new CheckBox(this);
+        selBox.setText(Strings.selectedOnly());
+        box.addView(selBox);
+
+        CheckBox modBox = new CheckBox(this);
+        modBox.setText(Strings.applyMods());
+        modBox.setChecked(true);
+        box.addView(modBox);
+
+        CheckBox zBox = new CheckBox(this);
+        zBox.setText(Strings.zUpAxis());
+        box.addView(zBox);
+
+        new AlertDialog.Builder(this)
+                .setTitle(Strings.exportDialogBtn())
+                .setView(box)
+                .setPositiveButton(Strings.exportSave(), (d, w) -> {
+                    int fi = fmtSpin.getSelectedItemPosition();
+                    pendingExportName = exts[fi];
+                    exportAndShareOrSave(fi, selBox.isChecked(), modBox.isChecked(),
+                            uScales[unitSpin.getSelectedItemPosition()], zBox.isChecked(), false);
+                })
+                .setNeutralButton(Strings.shareBtn(), (d, w) -> {
+                    int fi = fmtSpin.getSelectedItemPosition();
+                    pendingExportName = exts[fi];
+                    exportAndShareOrSave(fi, selBox.isChecked(), modBox.isChecked(),
+                            uScales[unitSpin.getSelectedItemPosition()], zBox.isChecked(), true);
+                })
+                .setNegativeButton(Strings.cancel(), null)
+                .show();
+    }
+
+    private void exportAndShareOrSave(
+            final int fmt, final boolean selOnly, final boolean applyMods,
+            final float scaleUnit, final boolean zUp, final boolean share
+    ) {
+        String[] exts = {"scene.glb", "scene.gltf", "scene.obj", "scene.mtl",
+                "scene.stl", "scene.stl", "scene.ply", "scene.3mf"};
+        final String fileName = exts[Math.max(0, Math.min(exts.length - 1, fmt))];
+        glView.queueEvent(() -> {
+            byte[] raw = NativeBridge.exportAsset(fmt, selOnly, applyMods, scaleUnit, zUp);
+            if (fmt == 7 && raw != null && raw.length > 0) {
+                raw = wrap3mfZip(raw);
+            }
+            final byte[] data = raw;
+            runOnUiThread(() -> {
+                if (data == null || data.length == 0) {
+                    showErrorDialog(Strings.errTitle(), "Nothing exported");
+                    return;
+                }
+                if (share) {
+                    shareExportedFile(fileName, data);
+                } else {
+                    pendingExportAsset = data;
+                    pendingExportName = fileName;
+                    Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                    i.addCategory(Intent.CATEGORY_OPENABLE);
+                    i.setType("*/*");
+                    i.putExtra(Intent.EXTRA_TITLE, fileName);
+                    startActivityForResult(i, REQ_SAVE_ASSET);
+                }
+            });
+        });
+    }
+
+    private byte[] wrap3mfZip(byte[] modelXml) {
+        try {
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            ZipOutputStream zos = new ZipOutputStream(bos);
+            String ct = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"model\" ContentType=\"application/vnd.ms-package.3dmanufacturing-3dmodel+xml\"/></Types>";
+            String rels = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Target=\"/3D/3dmodel.model\" Id=\"rel0\" Type=\"http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel\"/></Relationships>";
+            zos.putNextEntry(new ZipEntry("[Content_Types].xml"));
+            zos.write(ct.getBytes(StandardCharsets.UTF_8));
+            zos.closeEntry();
+            zos.putNextEntry(new ZipEntry("_rels/.rels"));
+            zos.write(rels.getBytes(StandardCharsets.UTF_8));
+            zos.closeEntry();
+            zos.putNextEntry(new ZipEntry("3D/3dmodel.model"));
+            zos.write(modelXml);
+            zos.closeEntry();
+            zos.finish();
+            zos.close();
+            return bos.toByteArray();
+        } catch (Exception e) {
+            return modelXml;
+        }
+    }
+
+    private void shareExportedFile(String fileName, byte[] data) {
+        try {
+            File dir = new File(getCacheDir(), "shared");
+            if (!dir.exists()) dir.mkdirs();
+            File f = new File(dir, fileName);
+            try (FileOutputStream fos = new FileOutputStream(f)) {
+                fos.write(data);
+            }
+            Uri uri = Uri.parse("content://" + ShareProvider.AUTHORITY + "/" + fileName);
+            Intent send = new Intent(Intent.ACTION_SEND);
+            send.setType("*/*");
+            send.putExtra(Intent.EXTRA_STREAM, uri);
+            send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(Intent.createChooser(send, Strings.shareBtn()));
+        } catch (Exception e) {
+            showErrorDialog(Strings.errTitle(), String.valueOf(e.getMessage()));
+        }
+    }
+
+    private void showPrintCheckDialog() {
+        glView.queueEvent(() -> {
+            final String json = NativeBridge.inspectPrint3d(1.0f);
+            runOnUiThread(() -> {
+                try {
+                    JSONObject o = new JSONObject(json);
+                    if (o.has("err")) {
+                        showErrorDialog(Strings.errTitle(), o.getString("err"));
+                        return;
+                    }
+                    JSONArray sz = o.optJSONArray("sizeCm");
+                    String dims = sz != null && sz.length() == 3
+                            ? String.format(Locale.US, "%.1f × %.1f × %.1f cm", sz.optDouble(0), sz.optDouble(1), sz.optDouble(2))
+                            : "-";
+                    String msg = String.format(Locale.US,
+                            "Volume: %.2f cm³\nSurface Area: %.2f cm²\nSize: %s\nTriangles: %d\n\nOpen Holes: %d\nNon-Manifold Edges: %d\nMin Thickness: %.2f mm\nWatertight: %s",
+                            o.optDouble("volumeCm3", 0.0),
+                            o.optDouble("areaCm2", 0.0),
+                            dims,
+                            o.optInt("tris", 0),
+                            o.optInt("holes", 0),
+                            o.optInt("nonManifold", 0),
+                            o.optDouble("minThickMm", 0.0),
+                            o.optBoolean("watertight", false) ? "YES (Ready to Print)" : "NO (Repair Needed)");
+                    new AlertDialog.Builder(this)
+                            .setTitle(Strings.printCheckBtn())
+                            .setMessage(msg)
+                            .setPositiveButton("OK", null)
+                            .show();
+                } catch (Exception e) {
+                    showErrorDialog(Strings.errTitle(), String.valueOf(e.getMessage()));
+                }
+            });
+        });
+    }
+
+    private void launchFolderImport() {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+        startActivityForResult(i, REQ_IMPORT_FOLDER);
+    }
+
+    private void importFromFolderTree(Uri treeUri) {
+        new Thread(() -> {
+            try {
+                String docId = DocumentsContract.getTreeDocumentId(treeUri);
+                Uri childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId);
+                String mainName = null;
+                byte[] mainBytes = null;
+                ByteArrayOutputStream packed = new ByteArrayOutputStream();
+                int extraCount = 0;
+                try (Cursor c = getContentResolver().query(childrenUri,
+                        new String[]{DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME},
+                        null, null, null)) {
+                    if (c != null) {
+                        while (c.moveToNext()) {
+                            String cid = c.getString(0);
+                            String cname = c.getString(1);
+                            if (cname == null) continue;
+                            Uri fileUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, cid);
+                            byte[] fb;
+                            try (InputStream is = getContentResolver().openInputStream(fileUri)) {
+                                if (is == null) continue;
+                                fb = readAllBytes(is);
+                            }
+                            String low = cname.toLowerCase(Locale.ROOT);
+                            if (low.endsWith(".gltf") && mainBytes == null) {
+                                mainName = cname;
+                                mainBytes = fb;
+                            } else {
+                                byte[] nb = cname.getBytes(StandardCharsets.UTF_8);
+                                packed.write(leInt(nb.length));
+                                packed.write(nb);
+                                packed.write(leInt(fb.length));
+                                packed.write(fb);
+                                extraCount++;
+                            }
+                        }
+                    }
+                }
+                if (mainBytes == null) throw new Exception("No .gltf file found in folder");
+                ByteArrayOutputStream bundle = new ByteArrayOutputStream();
+                bundle.write(leInt(extraCount));
+                bundle.write(packed.toByteArray());
+                final String mn = mainName;
+                final byte[] mb = mainBytes;
+                final byte[] pk = bundle.toByteArray();
+                runResultAndSync(() -> NativeBridge.importGltfBundle(mn, mb, pk));
+            } catch (Exception e) {
+                runOnUiThread(() -> showErrorDialog(Strings.errTitle(), String.valueOf(e.getMessage())));
+            }
+        }).start();
+    }
+
+    private byte[] leInt(int v) {
+        return ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(v).array();
     }
 
     private void importTextureFromUri(Uri uri, final int slot) {
@@ -3035,6 +3308,50 @@ public class MainActivity extends Activity {
             try (InputStream is = getContentResolver().openInputStream(uri)) {
                 if (is == null) throw new Exception("Unable to open stream");
                 final byte[] bytes = readAllBytes(is);
+                final String low = fileName.toLowerCase(Locale.ROOT);
+                // Handle ZIP archives (.zip glTF bundles and zipped .3mf packages)
+                if (!forceBrs && (low.endsWith(".zip") || low.endsWith(".3mf")) && bytes.length >= 4 && bytes[0] == 'P' && bytes[1] == 'K') {
+                    String mainName = null;
+                    byte[] mainBytes = null;
+                    ByteArrayOutputStream packed = new ByteArrayOutputStream();
+                    int extraCount = 0;
+                    try (ZipInputStream zis = new ZipInputStream(new ByteArrayInputStream(bytes))) {
+                        ZipEntry ze;
+                        while ((ze = zis.getNextEntry()) != null) {
+                            if (ze.isDirectory()) continue;
+                            String en = ze.getName();
+                            String el = en.toLowerCase(Locale.ROOT);
+                            byte[] eb = readAllBytes(zis);
+                            if (low.endsWith(".3mf") && el.endsWith(".model")) {
+                                final byte[] modelBytes = eb;
+                                runResultAndSync(() -> NativeBridge.importFile(en, modelBytes));
+                                return;
+                            }
+                            if ((el.endsWith(".gltf") || el.endsWith(".glb")) && mainBytes == null) {
+                                mainName = en;
+                                mainBytes = eb;
+                            } else {
+                                byte[] nb = en.getBytes(StandardCharsets.UTF_8);
+                                packed.write(leInt(nb.length));
+                                packed.write(nb);
+                                packed.write(leInt(eb.length));
+                                packed.write(eb);
+                                extraCount++;
+                            }
+                        }
+                    }
+                    if (mainBytes != null) {
+                        ByteArrayOutputStream bundle = new ByteArrayOutputStream();
+                        bundle.write(leInt(extraCount));
+                        bundle.write(packed.toByteArray());
+                        final String mn = mainName;
+                        final byte[] mb = mainBytes;
+                        final byte[] pk = bundle.toByteArray();
+                        runResultAndSync(() -> NativeBridge.importGltfBundle(mn, mb, pk));
+                        return;
+                    }
+                    throw new Exception("No supported 3D model found inside archive");
+                }
                 glView.queueRenderAction(() -> {
                     final String res = forceBrs
                             ? NativeBridge.loadProjectBrs(bytes)
@@ -3044,7 +3361,7 @@ public class MainActivity extends Activity {
                         if (res != null && res.startsWith("ERR:")) {
                             showErrorDialog(Strings.errTitle(), res.substring(4));
                         } else {
-                            if (forceBrs || fileName.toLowerCase(Locale.ROOT).endsWith(".brs")) {
+                            if (forceBrs || low.endsWith(".brs")) {
                                 hasUnsavedChanges = false;
                                 deleteAutosave();
                             } else {

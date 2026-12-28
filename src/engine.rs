@@ -1391,10 +1391,49 @@ impl Engine {
             project_brs::load_project(self, bytes)?;
             return Ok(self.scene.objects.len());
         }
+        if lower.ends_with(".mtl") {
+            let text = std::str::from_utf8(bytes)
+                .map_err(|_| "MTL file is not valid UTF-8 text".to_string())?;
+            let mats = crate::asset_io::parse_mtl(text);
+            if mats.is_empty() {
+                return Err("No materials found in .mtl file".to_string());
+            }
+            self.scene.push_undo();
+            let mut applied = 0usize;
+            let first = mats.values().next().copied();
+            for obj in &mut self.scene.objects {
+                let key = format!("{}_Mat", obj.name);
+                if let Some(&(kd, met, rough)) = mats.get(&key).or_else(|| mats.get(&obj.name)) {
+                    obj.material.base_color = kd;
+                    obj.material.metallic = met.clamp(0.0, 1.0);
+                    obj.material.roughness = rough.clamp(0.05, 1.0);
+                    applied += 1;
+                }
+            }
+            if applied == 0 {
+                if let (Some(sel), Some((kd, met, rough))) = (self.scene.selected_mut(), first) {
+                    sel.material.base_color = kd;
+                    sel.material.metallic = met.clamp(0.0, 1.0);
+                    sel.material.roughness = rough.clamp(0.05, 1.0);
+                    applied = 1;
+                }
+            }
+            self.status_message = format!("Applied {applied} material(s) from {name}");
+            self.mark_dirty();
+            return Ok(applied);
+        }
         let imported = if lower.ends_with(".obj") {
             let text = std::str::from_utf8(bytes)
                 .map_err(|_| "OBJ file is not valid UTF-8 text".to_string())?;
             format_obj::parse_obj(text)?
+        } else if lower.ends_with(".stl") {
+            crate::asset_io::parse_stl(bytes)?
+        } else if lower.ends_with(".ply") {
+            crate::asset_io::parse_ply(bytes)?
+        } else if lower.ends_with(".3mf") || lower.ends_with(".model") {
+            let text = std::str::from_utf8(bytes)
+                .map_err(|_| "3MF model XML is not valid UTF-8 (import ZIP .3mf via file picker)".to_string())?;
+            crate::asset_io::parse_3mf_model_xml(text)?
         } else if lower.ends_with(".glb")
             || lower.ends_with(".gltf")
             || (bytes.len() >= 4 && &bytes[0..4] == b"glTF")
@@ -1402,14 +1441,58 @@ impl Engine {
             format_gltf::parse_gltf_or_glb(bytes)?
         } else {
             let text = std::str::from_utf8(bytes)
-                .map_err(|_| "Unsupported binary format (use .brs, .obj, .glb, or .gltf)".to_string())?;
-            if text.trim_start().starts_with('{') {
+                .map_err(|_| "Unsupported binary format (use .brs, .obj, .mtl, .glb, .gltf, .stl, .ply, .3mf)".to_string())?;
+            let tr = text.trim_start();
+            if tr.starts_with('{') {
                 format_gltf::parse_gltf_or_glb(bytes)?
+            } else if tr.starts_with("ply") {
+                crate::asset_io::parse_ply(bytes)?
+            } else if tr.starts_with("solid") {
+                crate::asset_io::parse_stl(bytes)?
+            } else if tr.starts_with("<?xml") || tr.starts_with("<model") {
+                crate::asset_io::parse_3mf_model_xml(text)?
             } else {
                 format_obj::parse_obj(text)?
             }
         };
 
+        self.commit_imported_objects(imported, name)
+    }
+
+    /// Unpacks a bundle byte buffer `[u32 count][u32 nlen][name][u32 dlen][data]...`
+    /// and imports a multi-file `.gltf` + `.bin` bundle (from Android SAF folder or `.zip`).
+    pub fn import_gltf_bundle_packed(&mut self, main_name: &str, main_bytes: &[u8], packed: &[u8]) -> Result<usize, String> {
+        let mut ext: HashMap<String, Vec<u8>> = HashMap::new();
+        if packed.len() >= 4 {
+            let count = u32::from_le_bytes([packed[0], packed[1], packed[2], packed[3]]) as usize;
+            let mut pos = 4usize;
+            for _ in 0..count {
+                if pos + 4 > packed.len() { break; }
+                let nlen = u32::from_le_bytes([packed[pos], packed[pos + 1], packed[pos + 2], packed[pos + 3]]) as usize;
+                pos += 4;
+                if pos + nlen + 4 > packed.len() { break; }
+                let fname = String::from_utf8_lossy(&packed[pos..pos + nlen]).to_ascii_lowercase().replace('\\', "/");
+                pos += nlen;
+                let dlen = u32::from_le_bytes([packed[pos], packed[pos + 1], packed[pos + 2], packed[pos + 3]]) as usize;
+                pos += 4;
+                if pos + dlen > packed.len() { break; }
+                let data = packed[pos..pos + dlen].to_vec();
+                pos += dlen;
+                if let Some(base) = fname.rsplit('/').next() {
+                    ext.insert(base.to_string(), data.clone());
+                }
+                ext.insert(fname, data);
+            }
+        }
+        let imported = format_gltf::parse_gltf_with_resources(main_bytes, &ext)?;
+        self.commit_imported_objects(imported, main_name)
+    }
+
+    fn commit_imported_objects(
+        &mut self,
+        imported: Vec<format_obj::ImportedObject>,
+        name: &str,
+    ) -> Result<usize, String> {
         self.scene.push_undo();
         let count = imported.len();
         let mut last_id = None;
@@ -1428,6 +1511,33 @@ impl Engine {
         self.bump_overlay();
         self.mark_dirty();
         Ok(count)
+    }
+
+    pub fn export_asset_bytes(&self, format: i32, opts: crate::asset_io::ExportOptions) -> Vec<u8> {
+        match format {
+            0 => crate::asset_io::export_glb(&self.scene, &opts),
+            1 => crate::asset_io::export_gltf(&self.scene, &opts).into_bytes(),
+            2 => {
+                let (obj, _) = crate::asset_io::export_obj_with_mtl(&self.scene, &opts, "scene.mtl");
+                obj.into_bytes()
+            }
+            3 => {
+                let (_, mtl) = crate::asset_io::export_obj_with_mtl(&self.scene, &opts, "scene.mtl");
+                mtl.into_bytes()
+            }
+            4 => crate::asset_io::export_stl_binary(&self.scene, &opts),
+            5 => crate::asset_io::export_stl_ascii(&self.scene, &opts).into_bytes(),
+            6 => crate::asset_io::export_ply_ascii(&self.scene, &opts).into_bytes(),
+            7 => crate::asset_io::export_3mf_model_xml(&self.scene, &opts).into_bytes(),
+            _ => crate::asset_io::export_glb(&self.scene, &opts),
+        }
+    }
+
+    pub fn inspect_active_for_print(&self, scale_to_m: f32) -> Result<String, String> {
+        let obj = self.scene.selected().ok_or("No active object selected")?;
+        let wm = self.scene.world_matrix(obj.id);
+        let rep = crate::asset_io::inspect_3d_print(&obj.mesh, wm, scale_to_m);
+        Ok(rep.to_json())
     }
 
     pub fn export_obj_string(&self) -> String {

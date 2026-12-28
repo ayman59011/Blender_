@@ -421,12 +421,20 @@ fn node_local_matrix(node: &Json) -> Mat4 {
 
 /// Detects GLB v2 binary vs JSON glTF and parses into meshes.
 pub fn parse_gltf_or_glb(bytes: &[u8]) -> Result<Vec<ImportedObject>, String> {
+    parse_gltf_with_resources(bytes, &HashMap::new())
+}
+
+/// Parses GLB v2 or JSON glTF with optional external `.bin` / resource lookup map (lowercase basename).
+pub fn parse_gltf_with_resources(
+    bytes: &[u8],
+    external: &HashMap<String, Vec<u8>>,
+) -> Result<Vec<ImportedObject>, String> {
     if bytes.len() >= 12 && &bytes[0..4] == b"glTF" {
         parse_glb(bytes)
     } else {
         let text = std::str::from_utf8(bytes)
             .map_err(|_| "glTF file is not valid UTF-8 or GLB v2 binary".to_string())?;
-        parse_gltf_json(text, None)
+        parse_gltf_json(text, None, external)
     }
 }
 
@@ -465,10 +473,24 @@ fn parse_glb(bytes: &[u8]) -> Result<Vec<ImportedObject>, String> {
     }
 
     let json_text = json_chunk.ok_or("GLB missing JSON chunk")?;
-    parse_gltf_json(json_text, bin_chunk)
+    parse_gltf_json(json_text, bin_chunk, &HashMap::new())
 }
 
-fn parse_gltf_json(json_text: &str, embedded_bin: Option<Vec<u8>>) -> Result<Vec<ImportedObject>, String> {
+fn lookup_external(external: &HashMap<String, Vec<u8>>, uri: &str) -> Option<Vec<u8>> {
+    let clean = uri.replace("%20", " ").replace('\\', "/");
+    let lower = clean.to_ascii_lowercase();
+    if let Some(b) = external.get(&lower) {
+        return Some(b.clone());
+    }
+    let base = lower.rsplit('/').next().unwrap_or(&lower);
+    external.get(base).cloned()
+}
+
+fn parse_gltf_json(
+    json_text: &str,
+    embedded_bin: Option<Vec<u8>>,
+    external: &HashMap<String, Vec<u8>>,
+) -> Result<Vec<ImportedObject>, String> {
     let root = JsonParser::new(json_text).parse()?;
     let mut buffers: Vec<Vec<u8>> = Vec::new();
     let mut used_embedded = false;
@@ -478,11 +500,12 @@ fn parse_gltf_json(json_text: &str, embedded_bin: Option<Vec<u8>>) -> Result<Vec
             if let Some(uri) = def.get("uri").and_then(|v| v.as_str()) {
                 if let Some(comma) = uri.find("base64,") {
                     buffers.push(decode_base64(&uri[comma + 7..])?);
+                } else if let Some(ext) = lookup_external(external, uri) {
+                    buffers.push(ext);
                 } else {
-                    return Err(
-                        "External .bin URI not supported on single-file import; use .glb or embedded data URI"
-                            .to_string(),
-                    );
+                    return Err(format!(
+                        "External buffer '{uri}' not found; import as .glb, .zip, or SAF folder"
+                    ));
                 }
             } else if !used_embedded {
                 if let Some(bin) = embedded_bin.clone() {

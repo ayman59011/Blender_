@@ -142,6 +142,12 @@ public final class NativeBridge {
             float cbR, float cbG, float cbB
     );
 
+    public static native byte[] exportAsset(
+            int format, boolean selectedOnly, boolean applyMods, float scaleUnit, boolean zUp
+    );
+    public static native String importGltfBundle(String mainName, byte[] mainBytes, byte[] packedExtras);
+    public static native String inspectPrint3d(float scaleToMeters);
+
     public static native void undo();
     public static native void redo();
     public static native void onTrimMemory(int level);

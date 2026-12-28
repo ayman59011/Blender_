@@ -1,3 +1,4 @@
+pub mod asset_io;
 pub mod bmesh;
 pub mod boolean_csg;
 pub mod bvh;
@@ -993,5 +994,97 @@ mod tests {
         let last_light = loaded.scene.selected().unwrap().light.as_ref().unwrap();
         assert_eq!(last_light.kind, LightKind::Area);
         assert!((last_light.intensity - 12.5).abs() < 1e-3);
+    }
+
+    #[test]
+    fn test_asset_io_formats_gltf_bundle_and_3d_print_check() {
+        use crate::asset_io::{
+            export_3mf_model_xml, export_glb, export_gltf, export_obj_with_mtl, export_ply_ascii,
+            export_stl_ascii, export_stl_binary, inspect_3d_print, parse_3mf_model_xml, parse_mtl,
+            parse_ply, parse_stl, ExportOptions,
+        };
+        use crate::format_gltf::parse_gltf_or_glb;
+        use crate::paint::PaintTexture;
+
+        let mut eng = Engine::default();
+        // Attach a paint texture so GLB/glTF embed a valid PNG!
+        eng.scene.selected_mut().unwrap().paint_tex = Some(PaintTexture::new_solid(16, 16, [0.94, 0.47, 0.16]));
+        eng.scene.selected_mut().unwrap().material.metallic = 0.65;
+
+        let opts = ExportOptions {
+            selected_only: false,
+            apply_modifiers: true,
+            scale_unit: 1.0,
+            z_up: false,
+        };
+
+        // 1. GLB v2 & glTF 2.0 export + re-import round-trip!
+        let glb = export_glb(&eng.scene, &opts);
+        assert_eq!(&glb[0..4], b"glTF");
+        let glb_imp = parse_gltf_or_glb(&glb).expect("re-import exported glb");
+        assert_eq!(glb_imp.len(), 1);
+        assert_eq!(glb_imp[0].mesh.indices.len(), 36);
+
+        let gltf_json = export_gltf(&eng.scene, &opts);
+        assert!(gltf_json.contains("data:image/png;base64,"));
+        let gltf_imp = parse_gltf_or_glb(gltf_json.as_bytes()).expect("re-import exported gltf");
+        assert_eq!(gltf_imp.len(), 1);
+
+        // 2. External .gltf + .bin bundle loader (packed format used by SAF folder / ZIP)
+        let mut raw_bin = Vec::new();
+        for p in [[0.0f32, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]] {
+            for f in p { raw_bin.extend_from_slice(&f.to_le_bytes()); }
+        }
+        let ext_gltf = format!(
+            "{{\"asset\":{{\"version\":\"2.0\"}},\"buffers\":[{{\"uri\":\"ext.bin\",\"byteLength\":{}}}],\"bufferViews\":[{{\"buffer\":0,\"byteOffset\":0,\"byteLength\":{}}}],\"accessors\":[{{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"}}],\"meshes\":[{{\"primitives\":[{{\"attributes\":{{\"POSITION\":0}}}}]}}]}}",
+            raw_bin.len(), raw_bin.len()
+        );
+        let mut packed = Vec::new();
+        packed.extend_from_slice(&1u32.to_le_bytes());
+        packed.extend_from_slice(&(7u32).to_le_bytes());
+        packed.extend_from_slice(b"ext.bin");
+        packed.extend_from_slice(&(raw_bin.len() as u32).to_le_bytes());
+        packed.extend_from_slice(&raw_bin);
+        let cnt = eng.import_gltf_bundle_packed("ext.gltf", ext_gltf.as_bytes(), &packed).expect("bundle import");
+        assert_eq!(cnt, 1);
+
+        // Keep only the original cube for clean volume check
+        let first_id = eng.scene.objects[0].id;
+        eng.scene.select_only(first_id);
+        let opts_sel = ExportOptions { selected_only: true, ..opts };
+
+        // 3. STL Binary & ASCII round-trip
+        let stl_bin = export_stl_binary(&eng.scene, &opts_sel);
+        let stl_b_imp = parse_stl(&stl_bin).expect("parse binary stl");
+        assert_eq!(stl_b_imp[0].mesh.indices.len(), 36);
+        let stl_asc = export_stl_ascii(&eng.scene, &opts_sel);
+        let stl_a_imp = parse_stl(stl_asc.as_bytes()).expect("parse ascii stl");
+        assert_eq!(stl_a_imp[0].mesh.indices.len(), 36);
+
+        // 4. PLY ASCII round-trip
+        let ply = export_ply_ascii(&eng.scene, &opts_sel);
+        let ply_imp = parse_ply(ply.as_bytes()).expect("parse ply");
+        assert_eq!(ply_imp[0].mesh.indices.len(), 36);
+
+        // 5. 3MF Model XML round-trip
+        let xml_3mf = export_3mf_model_xml(&eng.scene, &opts_sel);
+        let tmf_imp = parse_3mf_model_xml(&xml_3mf).expect("parse 3mf xml");
+        assert_eq!(tmf_imp[0].mesh.indices.len(), 36);
+
+        // 6. Wavefront OBJ + MTL round-trip
+        let (obj_s, mtl_s) = export_obj_with_mtl(&eng.scene, &opts_sel, "test.mtl");
+        assert!(obj_s.contains("mtllib test.mtl"));
+        let mtl_map = parse_mtl(&mtl_s);
+        assert!(!mtl_map.is_empty());
+
+        // 7. 3D Printing Inspection on default 1.8m cube -> watertight, vol = 1.8^3 m^3
+        let cube = eng.scene.find(first_id).unwrap();
+        let rep = inspect_3d_print(&cube.mesh, Mat4::IDENTITY, 1.0);
+        assert!(rep.watertight, "cube must be watertight, holes={} nm={}", rep.holes, rep.non_manifold);
+        assert_eq!(rep.holes, 0);
+        assert_eq!(rep.non_manifold, 0);
+        assert!((rep.volume_cm3 - 1.8f32.powi(3) * 1_000_000.0).abs() < 5000.0);
+        assert!(rep.min_thickness_mm > 1000.0);
+        assert!(rep.to_json().contains("volumeCm3"));
     }
 }

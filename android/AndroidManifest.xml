@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.blenderrs.app"
-    android:versionCode="7"
-    android:versionName="1.1.0">
+    android:versionCode="8"
+    android:versionName="1.2.0">
 
     <uses-sdk
         android:minSdkVersion="24"
@@ -37,9 +37,20 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="*/*" android:pathPattern=".*\\.brs" />
                 <data android:mimeType="*/*" android:pathPattern=".*\\.obj" />
+                <data android:mimeType="*/*" android:pathPattern=".*\\.mtl" />
                 <data android:mimeType="*/*" android:pathPattern=".*\\.glb" />
                 <data android:mimeType="*/*" android:pathPattern=".*\\.gltf" />
+                <data android:mimeType="*/*" android:pathPattern=".*\\.stl" />
+                <data android:mimeType="*/*" android:pathPattern=".*\\.ply" />
+                <data android:mimeType="*/*" android:pathPattern=".*\\.3mf" />
+                <data android:mimeType="*/*" android:pathPattern=".*\\.zip" />
             </intent-filter>
         </activity>
+
+        <provider
+            android:name=".ShareProvider"
+            android:authorities="com.blenderrs.app.share"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>

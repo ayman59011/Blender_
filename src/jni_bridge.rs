@@ -161,7 +161,7 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_onSurfaceCreated(
         match Renderer::new() {
             Ok(r) => {
                 app.renderer = Some(r);
-                log_info("Rust Renderer v1.1.0 ready");
+                log_info("Rust Renderer v1.2.0 ready");
             }
             Err(e) => {
                 log_error(&format!("Renderer init error: {e}"));
@@ -1669,4 +1669,65 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_setPostProcess(
             [cbR, cbG, cbB],
         );
     });
+}
+
+// --- Phase 11 (v1.2) Comprehensive Asset I/O & 3D Print Inspection ---
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_exportAsset(
+    env: JNIEnv,
+    _cls: JClass,
+    format: JInt,
+    selectedOnly: JBoolean,
+    applyMods: JBoolean,
+    scaleUnit: JFloat,
+    zUp: JBoolean,
+) -> JByteArray {
+    let bytes = with_app(Vec::new(), |app| {
+        let opts = crate::asset_io::ExportOptions {
+            selected_only: selectedOnly != 0,
+            apply_modifiers: applyMods != 0,
+            scale_unit: scaleUnit,
+            z_up: zUp != 0,
+        };
+        app.engine.export_asset_bytes(format, opts)
+    });
+    unsafe { new_jbyte_array(env, &bytes) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_importGltfBundle(
+    env: JNIEnv,
+    _cls: JClass,
+    mainName: JString,
+    mainBytes: JByteArray,
+    packedExtras: JByteArray,
+) -> JString {
+    let name = unsafe { get_string(env, mainName) };
+    let main_b = unsafe { get_byte_array(env, mainBytes) };
+    let packed = unsafe { get_byte_array(env, packedExtras) };
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        match app.engine.import_gltf_bundle_packed(&name, &main_b, &packed) {
+            Ok(n) => format!("Imported {n} object(s) from {name}"),
+            Err(e) => {
+                app.engine.status_message = e.clone();
+                format!("ERR:{e}")
+            }
+        }
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_inspectPrint3d(
+    env: JNIEnv,
+    _cls: JClass,
+    scaleToMeters: JFloat,
+) -> JString {
+    let json = with_app("{}".to_string(), |app| {
+        app.engine
+            .inspect_active_for_print(scaleToMeters)
+            .unwrap_or_else(|e| format!("{{\"err\":\"{}\"}}", e.replace('"', "'")))
+    });
+    unsafe { new_jstring(env, &json) }
 }

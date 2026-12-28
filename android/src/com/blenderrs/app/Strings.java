@@ -348,4 +348,15 @@ public final class Strings {
     public static String sunAzimLabel() { return t("Sun Azim", "زاوية الشمس"); }
     public static String exposureLabel() { return t("Exposure", "التعريض"); }
     public static String shadowCatcher() { return t("Shadow Catcher", "ملتقط الظل"); }
+
+    // --- Phase 11 (v1.2) Asset I/O & 3D Print ---
+    public static String secAssetIo() { return t("ASSET I/O & 3D PRINT", "التصدير والطباعة ثلاثية الأبعاد"); }
+    public static String exportDialogBtn() { return t("Export...", "تصدير متقدم..."); }
+    public static String shareBtn() { return t("Share", "مشاركة"); }
+    public static String importFolderBtn() { return t("glTF Folder", "مجلد glTF"); }
+    public static String printCheckBtn() { return t("3D Print Check", "فحص الطباعة 3D"); }
+    public static String selectedOnly() { return t("Selected Only", "المحدد فقط"); }
+    public static String applyMods() { return t("Apply Modifiers", "تطبيق المعدلات"); }
+    public static String zUpAxis() { return t("Z-Up Axis", "محور Z للأعلى"); }
+    public static String exportSave() { return t("Save File", "حفظ ملف"); }
 }
