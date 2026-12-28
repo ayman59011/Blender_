@@ -1,6 +1,10 @@
+pub mod bmesh;
+pub mod boolean_csg;
 pub mod camera;
+pub mod curves_gen;
 pub mod edit;
 pub mod engine;
+pub mod engine_edit;
 pub mod format_gltf;
 pub mod format_obj;
 pub mod gl;
@@ -420,5 +424,208 @@ mod tests {
         let mut bad_magic = saved;
         bad_magic[0] = b'X';
         assert!(project_brs::load_project(&mut loaded, &bad_magic).is_err());
+    }
+
+    #[test]
+    fn test_bmesh_cube_topology_and_operators() {
+        use crate::bmesh::{point_in_polygon_2d, BMesh, FalloffType};
+        use crate::math::{Vec2, Vec3};
+        use std::collections::HashSet;
+
+        let cube = Mesh::cube(1.8);
+        let bm = BMesh::from_mesh(&cube);
+        assert_eq!(bm.verts.len(), 8);
+        assert_eq!(bm.faces.len(), 6);
+        let edges = bm.edge_list();
+        assert_eq!(edges.len(), 12);
+        let rep = bm.check_manifold();
+        assert!(rep.watertight, "cube must be watertight: {}", rep.summary());
+        assert!((rep.volume.abs() - 1.8f32.powi(3)).abs() < 1e-2);
+
+        // Extrude face increases face count by +4 side walls
+        let mut bm_ext = bm.clone();
+        let top_faces = bm_ext.extrude_faces(&[0], 0.5, false).expect("extrude");
+        assert_eq!(top_faces.len(), 1);
+        assert_eq!(bm_ext.faces.len(), 10);
+        assert!(bm_ext.check_manifold().watertight);
+
+        // Inset face adds 4 border quads
+        let mut bm_ins = bm.clone();
+        let inner = bm_ins.inset_faces(&[0], 0.25).expect("inset");
+        assert_eq!(inner.len(), 1);
+        assert_eq!(bm_ins.faces.len(), 10);
+        assert!(bm_ins.check_manifold().watertight);
+
+        // Bevel single edge with 2 segments produces valid mesh
+        let mut bm_bev = bm.clone();
+        let bev_cnt = bm_bev.bevel_edges(&[edges[0]], 0.14, 2).expect("bevel edge");
+        assert!(bev_cnt >= 1);
+        assert!(bm_bev.to_mesh().tri_count() > 12);
+
+        // Bevel vertex produces valid mesh
+        let mut bm_bv = bm.clone();
+        let bvc = bm_bv.bevel_verts(&[0], 0.15).expect("bevel vert");
+        assert_eq!(bvc, 1);
+        assert!(bm_bv.to_mesh().tri_count() >= 12);
+
+        // Edge loop stops at valence-3 cube corners, selects full 4-edge loop on valence-4 loop cut ring
+        let lp_cube = bm.select_edge_loop(edges[0]);
+        assert_eq!(lp_cube.len(), 1);
+        let ring = bm.select_edge_ring(edges[0]);
+        assert_eq!(ring.len(), 4);
+        let mut bm_lc = bm.clone();
+        let cut_edges = bm_lc.loop_cut_quad_ring(edges[0], 2, 0.0).expect("loop cut");
+        assert!(!cut_edges.is_empty());
+        assert!(bm_lc.faces.len() > 6);
+        let lp_cut = bm_lc.select_edge_loop(cut_edges[0]);
+        assert_eq!(lp_cut.len(), 4);
+
+        // Knife plane cut splits edges across y = 0
+        let mut bm_k = bm.clone();
+        let splits = bm_k
+            .knife_cut_plane(Vec3::ZERO, Vec3::Y)
+            .expect("knife cut");
+        assert!(splits >= 4);
+
+        // Linked selection
+        let linked = bm.select_linked_verts(&[0]);
+        assert_eq!(linked.len(), 8);
+
+        // Proportional weights
+        let mut seeds = HashSet::new();
+        seeds.insert(0u32);
+        let w = bm.compute_proportional_weights(&seeds, 2.5, FalloffType::Smooth);
+        assert_eq!(w.get(&0), Some(&1.0));
+        assert!(w.len() > 1);
+
+        // Merge at center & merge by distance
+        let mut bm_m = bm.clone();
+        let _mv = bm_m.merge_at_center(&[0, 1]).expect("merge center");
+        assert!(bm_m.verts.len() < 8);
+        bm_m.verts[0].pos = bm_m.verts[1].pos;
+        assert!(bm_m.merge_by_distance(0.01) >= 1);
+
+        // Delete / fill face & dissolve faces & bridge edge loops
+        let mut bm_f = bm.clone();
+        let fverts = bm_f.faces[0].verts.clone();
+        assert_eq!(bm_f.delete_faces(&[0]), 1);
+        assert_eq!(bm_f.faces.len(), 5);
+        let _new_fi = bm_f.fill_face(&fverts).expect("fill");
+        assert_eq!(bm_f.faces.len(), 6);
+
+        let mut bm_tri = bm.clone();
+        let added_tris = bm_tri.triangulate();
+        assert_eq!(added_tris, 6);
+        assert_eq!(bm_tri.faces.len(), 12);
+        let merged = bm_tri.quadrangulate(15.0);
+        assert_eq!(merged, 6);
+        assert_eq!(bm_tri.faces.len(), 6);
+
+        // Dissolve two coplanar split triangles from same face
+        let mut bm_dis = BMesh::from_mesh(&cube);
+        bm_dis.triangulate();
+        let dissolved = bm_dis.dissolve_faces(&[0, 1]).expect("dissolve");
+        assert!(dissolved >= 1);
+
+        // Bridge two opposite rings after deleting top & bottom faces
+        let mut bm_br = bm.clone();
+        let ring0 = bm_br.faces[0].verts.clone();
+        let opp_idx = (1..bm_br.faces.len())
+            .find(|&fi| bm_br.faces[fi].verts.iter().all(|v| !ring0.contains(v)))
+            .expect("opposite face");
+        let ring1 = bm_br.faces[opp_idx].verts.clone();
+        let mut br_edges = Vec::new();
+        for i in 0..ring0.len() {
+            br_edges.push((ring0[i], ring0[(i + 1) % ring0.len()]));
+            br_edges.push((ring1[i], ring1[(i + 1) % ring1.len()]));
+        }
+        bm_br.delete_faces(&[0, opp_idx]);
+        let added = bm_br.bridge_edge_loops(&br_edges).expect("bridge");
+        assert_eq!(added, 4);
+
+        // 2D Lasso polygon helper
+        let sq = [
+            Vec2::new(0.0, 0.0),
+            Vec2::new(10.0, 0.0),
+            Vec2::new(10.0, 10.0),
+            Vec2::new(0.0, 10.0),
+        ];
+        assert!(point_in_polygon_2d(Vec2::new(5.0, 5.0), &sq));
+        assert!(!point_in_polygon_2d(Vec2::new(15.0, 5.0), &sq));
+    }
+
+    #[test]
+    fn test_boolean_csg_curves_procedural_and_text3d() {
+        use crate::boolean_csg::{boolean_op, BooleanOp};
+        use crate::curves_gen::{
+            curve_to_mesh, generate_arch, generate_gear, generate_pipe, generate_stairs,
+            generate_suzanne_lite, generate_terrain, spin_lathe, text_to_mesh, CurveData,
+            CurveType,
+        };
+        use crate::scene::InteractionMode;
+
+        // Overlapping cubes CSG: Union, Difference, Intersect
+        let a = Mesh::cube(2.0);
+        let b = Mesh::cube(2.0);
+        let ma = Mat4::IDENTITY;
+        let mb = Mat4::from_translation(Vec3::new(0.8, 0.0, 0.0));
+
+        let u = boolean_op(&a, ma, &b, mb, BooleanOp::Union).expect("union");
+        let d = boolean_op(&a, ma, &b, mb, BooleanOp::Difference).expect("diff");
+        let i = boolean_op(&a, ma, &b, mb, BooleanOp::Intersect).expect("intersect");
+        assert!(u.tri_count() > 12);
+        assert!(d.tri_count() > 12);
+        assert!(i.tri_count() >= 12);
+        assert!(u.bounds().max.x > 1.7);
+        assert!(i.bounds().max.x < 1.1 && i.bounds().min.x > -0.3);
+
+        // Curves (Bézier, Path, Circle)
+        for ct in [CurveType::Bezier, CurveType::Path, CurveType::Circle] {
+            let cd = CurveData::default_of(ct);
+            let m = curve_to_mesh(&cd);
+            assert!(m.tri_count() >= 16);
+            assert!(m.bounds().is_valid());
+        }
+
+        // Spin/Lathe default vase & procedural generators & 3D Text
+        let gens = [
+            spin_lathe(&[], 16, 2.0 * PI),
+            generate_gear(10, 1.0, 0.75, 0.3, 0.3),
+            generate_pipe(0.6, 0.4, 2.0, 16),
+            generate_stairs(6, 1.4, 0.25, 0.3),
+            generate_arch(1.2, 0.8, 0.5, 12, 1.0),
+            generate_terrain(4.0, 12, 0.9, 7),
+            generate_suzanne_lite(1.0),
+            text_to_mesh("RS3D", 0.8, 0.2, 0.03),
+        ];
+        for (idx, m) in gens.iter().enumerate() {
+            assert!(!m.vertices.is_empty(), "gen {idx} empty verts");
+            assert!(m.tri_count() >= 8, "gen {idx} too few tris");
+            assert!(m.bounds().is_valid(), "gen {idx} invalid bounds");
+        }
+
+        // Engine Edit Mode lifecycle + Undo sync + .brs v2 Curve persistence
+        let mut eng = Engine::default();
+        eng.set_mode(InteractionMode::Edit).expect("enter edit");
+        assert!(eng.edit_bmesh.is_some());
+        assert!(eng.bmesh_op(0, 0.4, 0).is_ok()); // Extrude top face
+        let tris_after_ext = eng.scene.selected().unwrap().mesh.tri_count();
+        assert!(tris_after_ext > 12);
+        assert!(eng.scene.undo());
+        eng.after_scene_undo_redo();
+        assert_eq!(eng.scene.selected().unwrap().mesh.tri_count(), 12);
+        eng.set_mode(InteractionMode::Object).expect("exit edit");
+        assert!(eng.edit_bmesh.is_none());
+
+        eng.add_curve(0, 0.18, 20).expect("add curve");
+        assert!(eng.scene.selected().unwrap().curve.is_some());
+        let saved_v2 = project_brs::save_project(&eng);
+        let mut loaded = Engine::default();
+        project_brs::load_project(&mut loaded, &saved_v2).expect("load v2");
+        assert_eq!(loaded.mode, InteractionMode::Object);
+        let cobj = loaded.scene.selected().unwrap();
+        let cd = cobj.curve.as_ref().expect("curve preserved in .brs v2");
+        assert!((cd.bevel_radius - 0.18).abs() < 1e-4);
+        assert_eq!(cd.resolution, 20);
     }
 }

@@ -64,6 +64,8 @@ pub const COLLECTION_PALETTE: [[f32; 3]; 6] = [
     [0.92, 0.78, 0.24], // Gold
 ];
 
+use crate::curves_gen::CurveData;
+
 #[derive(Clone, Debug)]
 pub struct SceneObject {
     pub id: u32,
@@ -75,6 +77,7 @@ pub struct SceneObject {
     pub locked: bool,
     pub parent_id: Option<u32>,
     pub collection_id: u32,
+    pub curve: Option<CurveData>,
 }
 
 impl SceneObject {
@@ -86,6 +89,21 @@ impl SceneObject {
     #[inline]
     pub fn mesh_mut(&mut self) -> &mut Mesh {
         Arc::make_mut(&mut self.mesh)
+    }
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum InteractionMode {
+    Object = 0,
+    Edit = 1,
+}
+
+impl InteractionMode {
+    pub fn from_i32(v: i32) -> Self {
+        match v {
+            1 => Self::Edit,
+            _ => Self::Object,
+        }
     }
 }
 
@@ -117,6 +135,9 @@ pub enum ToolMode {
     Scale = 3,
     Cursor = 4,
     Measure = 5,
+    BoxSelect = 6,
+    LassoSelect = 7,
+    Knife = 8,
 }
 
 impl ToolMode {
@@ -128,6 +149,9 @@ impl ToolMode {
             3 => Self::Scale,
             4 => Self::Cursor,
             5 => Self::Measure,
+            6 => Self::BoxSelect,
+            7 => Self::LassoSelect,
+            8 => Self::Knife,
             _ => Self::Select,
         }
     }
@@ -704,6 +728,7 @@ impl Scene {
             locked: false,
             parent_id: None,
             collection_id: 1,
+            curve: None,
         };
         self.objects.push(obj);
         id
@@ -895,6 +920,7 @@ impl Scene {
                 locked: false,
                 parent_id: mapped_parent,
                 collection_id: src.collection_id,
+                curve: src.curve.clone(),
             });
         }
 

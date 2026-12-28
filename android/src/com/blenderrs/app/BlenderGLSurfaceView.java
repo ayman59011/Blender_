@@ -29,9 +29,11 @@ public class BlenderGLSurfaceView extends GLSurfaceView {
     private Runnable onInteractionFinished;
     private Runnable onDoubleTap;
     private LongPressListener onLongPress;
+    private SelectionOverlayView overlayView;
+    private int currentTool = 1;
 
     private final Runnable longPressRunnable = () -> {
-        if (!twoFingerActive) {
+        if (!twoFingerActive && currentTool < SelectionOverlayView.TOOL_BOX) {
             longPressTriggered = true;
             if (onLongPress != null) {
                 onLongPress.onLongPress(downX, downY);
@@ -63,6 +65,14 @@ public class BlenderGLSurfaceView extends GLSurfaceView {
         setRenderMode(GLSurfaceView.RENDERMODE_WHEN_DIRTY);
     }
 
+    public void setOverlayView(SelectionOverlayView view) {
+        this.overlayView = view;
+    }
+
+    public void setCurrentTool(int tool) {
+        this.currentTool = tool;
+    }
+
     public void setOnInteractionFinished(Runnable cb) {
         this.onInteractionFinished = cb;
     }
@@ -87,6 +97,7 @@ public class BlenderGLSurfaceView extends GLSurfaceView {
 
         if (count >= 2) {
             handler.removeCallbacks(longPressRunnable);
+            if (overlayView != null) overlayView.clear();
             final float x1 = event.getX(0);
             final float y1 = event.getY(0);
             final float x2 = event.getX(1);
@@ -100,6 +111,7 @@ public class BlenderGLSurfaceView extends GLSurfaceView {
 
         final float x = event.getX(0);
         final float y = event.getY(0);
+        boolean isGesture = currentTool >= SelectionOverlayView.TOOL_BOX;
 
         switch (action) {
             case MotionEvent.ACTION_DOWN:
@@ -108,7 +120,11 @@ public class BlenderGLSurfaceView extends GLSurfaceView {
                 downX = x;
                 downY = y;
                 handler.removeCallbacks(longPressRunnable);
-                handler.postDelayed(longPressRunnable, LONG_PRESS_MS);
+                if (isGesture) {
+                    if (overlayView != null) overlayView.begin(currentTool, x, y);
+                } else {
+                    handler.postDelayed(longPressRunnable, LONG_PRESS_MS);
+                }
                 queueRenderAction(() -> NativeBridge.onTouchDown(x, y));
                 return true;
 
@@ -120,12 +136,16 @@ public class BlenderGLSurfaceView extends GLSurfaceView {
                     handler.removeCallbacks(longPressRunnable);
                 }
                 if (!twoFingerActive) {
+                    if (isGesture && overlayView != null) {
+                        overlayView.update(x, y);
+                    }
                     queueRenderAction(() -> NativeBridge.onTouchMove(x, y));
                 }
                 return true;
 
             case MotionEvent.ACTION_POINTER_UP:
                 handler.removeCallbacks(longPressRunnable);
+                if (overlayView != null) overlayView.clear();
                 if (twoFingerActive && count <= 2) {
                     twoFingerActive = false;
                     queueRenderAction(NativeBridge::onTouchTwoFingerEnd);
@@ -135,6 +155,7 @@ public class BlenderGLSurfaceView extends GLSurfaceView {
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_CANCEL:
                 handler.removeCallbacks(longPressRunnable);
+                if (overlayView != null) overlayView.clear();
                 final boolean wasTwo = twoFingerActive;
                 final boolean wasLong = longPressTriggered;
                 twoFingerActive = false;
@@ -145,7 +166,7 @@ public class BlenderGLSurfaceView extends GLSurfaceView {
                 }
 
                 // Double-tap frames selected/all
-                if (action == MotionEvent.ACTION_UP && !wasTwo && Math.hypot(x - downX, y - downY) < 20.0) {
+                if (!isGesture && action == MotionEvent.ACTION_UP && !wasTwo && Math.hypot(x - downX, y - downY) < 20.0) {
                     long now = System.currentTimeMillis();
                     if (now - lastTapUpTime < DOUBLE_TAP_MS && Math.hypot(x - lastTapX, y - lastTapY) < 52.0) {
                         lastTapUpTime = 0L;

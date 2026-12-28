@@ -1,13 +1,14 @@
 #![cfg(target_os = "android")]
 #![allow(non_snake_case, clippy::missing_safety_doc)]
 
+use crate::bmesh::{FalloffType, SelectElement};
 use crate::camera::UpAxis;
 use crate::engine::{Engine, LightPreset};
 use crate::gl::raw::{log_error, log_info};
 use crate::math::Vec3;
 use crate::project_brs;
 use crate::renderer::Renderer;
-use crate::scene::{AxisConstraint, ShadingMode, ToolMode, TransformSpace};
+use crate::scene::{AxisConstraint, InteractionMode, ShadingMode, ToolMode, TransformSpace};
 use std::ffi::{c_char, c_void, CStr, CString};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::ptr;
@@ -160,7 +161,7 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_onSurfaceCreated(
         match Renderer::new() {
             Ok(r) => {
                 app.renderer = Some(r);
-                log_info("Rust Renderer v0.3.0 ready");
+                log_info("Rust Renderer v0.5.0 ready");
             }
             Err(e) => {
                 log_error(&format!("Renderer init error: {e}"));
@@ -291,6 +292,9 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_setToolMode(
             ToolMode::Scale => "Tool: Scale (S)",
             ToolMode::Cursor => "Tool: 3D Cursor",
             ToolMode::Measure => "Tool: Measure",
+            ToolMode::BoxSelect => "Tool: Box Select",
+            ToolMode::LassoSelect => "Tool: Lasso Select",
+            ToolMode::Knife => "Tool: Knife Cut",
         }
         .to_string();
         app.engine.mark_dirty();
@@ -439,6 +443,10 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_addPrimitive(
     kind: JInt,
 ) {
     with_app((), |app| {
+        if app.engine.mode == InteractionMode::Edit {
+            app.engine.sync_edit_bmesh_to_object();
+            app.engine.exit_edit_mode_silent();
+        }
         let up = app.engine.camera.up_axis;
         let id = app.engine.scene.add_primitive_at(kind, up, None);
         if let Some(name) = app.engine.scene.find(id).map(|o| o.name.clone()) {
@@ -456,6 +464,12 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_selectObject(
     id: JInt,
 ) {
     with_app((), |app| {
+        if app.engine.mode == InteractionMode::Edit
+            && (id < 0 || app.engine.edit_object_id != Some(id as u32))
+        {
+            app.engine.sync_edit_bmesh_to_object();
+            app.engine.exit_edit_mode_silent();
+        }
         if id < 0 {
             app.engine.scene.deselect_all();
             app.engine.mark_dirty();
@@ -836,7 +850,186 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_editAction(
     action: JInt,
 ) -> JString {
     let msg = with_app("ERR:Panic".to_string(), |app| {
+        if app.engine.mode == InteractionMode::Edit && action != 5 {
+            app.engine.sync_edit_bmesh_to_object();
+            if matches!(action, 4 | 6) {
+                app.engine.exit_edit_mode_silent();
+            }
+        }
         let res = app.engine.edit_action(action);
+        if app.engine.mode == InteractionMode::Edit && res.is_ok() && action != 5 {
+            app.engine.after_scene_undo_redo();
+        }
+        result_to_msg(&mut app.engine, res)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_setInteractionMode(
+    env: JNIEnv,
+    _cls: JClass,
+    mode: JInt,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let res = app.engine.set_mode(InteractionMode::from_i32(mode));
+        result_to_msg(&mut app.engine, res)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_setEditElement(
+    _env: JNIEnv,
+    _cls: JClass,
+    elem: JInt,
+) {
+    with_app((), |app| {
+        app.engine.set_edit_element(SelectElement::from_i32(elem));
+    });
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_setProportionalEdit(
+    _env: JNIEnv,
+    _cls: JClass,
+    enabled: JBoolean,
+    radius: JFloat,
+    falloff: JInt,
+) {
+    with_app((), |app| {
+        app.engine.set_proportional_edit(
+            enabled != 0,
+            radius,
+            FalloffType::from_i32(falloff),
+        );
+    });
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_bmeshSelectAction(
+    env: JNIEnv,
+    _cls: JClass,
+    action: JInt,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let res = app.engine.bmesh_select_action(action);
+        result_to_msg(&mut app.engine, res)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_bmeshOp(
+    env: JNIEnv,
+    _cls: JClass,
+    op: JInt,
+    param1: JFloat,
+    param2: JInt,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let res = app.engine.bmesh_op(op, param1, param2);
+        result_to_msg(&mut app.engine, res)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_booleanOp(
+    env: JNIEnv,
+    _cls: JClass,
+    op: JInt,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let res = app.engine.boolean_with_active(op);
+        result_to_msg(&mut app.engine, res)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_addCurve(
+    env: JNIEnv,
+    _cls: JClass,
+    kind: JInt,
+    bevelRadius: JFloat,
+    resolution: JInt,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let res = app.engine.add_curve(kind, bevelRadius, resolution);
+        result_to_msg(&mut app.engine, res)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_updateActiveCurve(
+    env: JNIEnv,
+    _cls: JClass,
+    bevelRadius: JFloat,
+    resolution: JInt,
+    closed: JBoolean,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let res = app
+            .engine
+            .update_active_curve(bevelRadius, resolution, closed != 0);
+        result_to_msg(&mut app.engine, res)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_convertCurveToMesh(
+    env: JNIEnv,
+    _cls: JClass,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let res = app.engine.convert_curve_to_mesh();
+        result_to_msg(&mut app.engine, res)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_addProcedural(
+    env: JNIEnv,
+    _cls: JClass,
+    kind: JInt,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let res = app.engine.add_procedural(kind);
+        result_to_msg(&mut app.engine, res)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_addText3d(
+    env: JNIEnv,
+    _cls: JClass,
+    text: JString,
+    size: JFloat,
+    depth: JFloat,
+    bevel: JFloat,
+) -> JString {
+    let s = unsafe { get_string(env, text) };
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let res = app.engine.add_3d_text(&s, size, depth, bevel);
+        result_to_msg(&mut app.engine, res)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_spinLathe(
+    env: JNIEnv,
+    _cls: JClass,
+    segments: JInt,
+    angleDeg: JFloat,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let res = app.engine.spin_lathe_action(segments, angleDeg);
         result_to_msg(&mut app.engine, res)
     });
     unsafe { new_jstring(env, &msg) }
@@ -881,6 +1074,7 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_undo(
 ) {
     with_app((), |app| {
         if app.engine.scene.undo() {
+            app.engine.after_scene_undo_redo();
             app.engine.status_message = "Undo".to_string();
             app.engine.bump_overlay();
             app.engine.mark_dirty();
@@ -895,6 +1089,7 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_redo(
 ) {
     with_app((), |app| {
         if app.engine.scene.redo() {
+            app.engine.after_scene_undo_redo();
             app.engine.status_message = "Redo".to_string();
             app.engine.bump_overlay();
             app.engine.mark_dirty();

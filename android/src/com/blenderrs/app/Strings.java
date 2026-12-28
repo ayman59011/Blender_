@@ -149,4 +149,64 @@ public final class Strings {
                 "تم العثور على مشروع محفوظ تلقائياً (.brs) من الجلسة السابقة. هل تريد استعادته؟");
     }
     public static String errTitle() { return t("Error", "خطأ"); }
+
+    // --- Phase 3 (v0.4) & Phase 4 (v0.5) ---
+    public static String modeObj() { return t("OBJ", "كائن"); }
+    public static String modeEdit() { return t("EDIT", "تعديل"); }
+    public static String secEditMode() { return t("EDIT MODE (BMESH)", "وضع التعديل (BMesh)"); }
+    public static String secAdvanced() { return t("BOOLEANS · CURVES · GEN", "بولي · منحنيات · توليد"); }
+    public static String secCurveActive() { return t("ACTIVE CURVE", "المنحنى النشط"); }
+    public static String propEdit() { return t("Proportional", "التحرير التناسبي"); }
+    public static String[] falloffNames() {
+        return arabic
+                ? new String[]{"ناعم", "كروي", "حاد", "خطي"}
+                : new String[]{"Smooth", "Sphere", "Sharp", "Linear"};
+    }
+    public static String[] bmeshSelectNames() {
+        return arabic
+                ? new String[]{"الكل", "لا شيء", "عكس", "متصل", "حلقة حواف", "شريط حواف"}
+                : new String[]{"All", "None", "Invert", "Linked", "Loop", "Ring"};
+    }
+    public static String[] bmeshOpNames() {
+        return arabic
+                ? new String[]{
+                    "بثق", "بثق عمودي",
+                    "إدراج وجه", "شطف",
+                    "قطع حلقي", "دمج بالمركز",
+                    "دمج قريب", "إذابة وجوه",
+                    "ملء وجه", "جسر حلقات",
+                    "حذف عنصر", "تثليث",
+                    "تربيع", "فحص السطح"
+                }
+                : new String[]{
+                    "Extrude", "Ext Normal",
+                    "Inset", "Bevel",
+                    "Loop Cut", "Merge Ctr",
+                    "Merge Dist", "Dissolve",
+                    "Fill Face", "Bridge",
+                    "Del Elem", "Triangulate",
+                    "Quadrangulate", "Manifold"
+                };
+    }
+    public static String[] boolNames() {
+        return arabic
+                ? new String[]{"اتحاد", "طرح", "تقاطع"}
+                : new String[]{"Union", "Diff", "Intersect"};
+    }
+    public static String[] curveNames() {
+        return arabic
+                ? new String[]{"بيزييه", "مسار", "دائرة"}
+                : new String[]{"Bézier", "Path", "Circle"};
+    }
+    public static String curveToMesh() { return t("Curve→Mesh", "تحويل لشبكة"); }
+    public static String curveClosed() { return t("Closed", "مغلق"); }
+    public static String text3dBtn() { return t("3D Text", "نص ثلاثي"); }
+    public static String spinLatheBtn() { return t("Spin/Lathe", "تدوير/مخرطة"); }
+    public static String[] procNames() {
+        return arabic
+                ? new String[]{"ترس", "أنبوب", "درج", "قوس", "تضاريس", "سوزان"}
+                : new String[]{"Gear", "Pipe", "Stairs", "Arch", "Terrain", "Suzanne"};
+    }
+    public static String text3dHint() { return t("ASCII A-Z 0-9 -+!_/", "أحرف لاتينية A-Z 0-9"); }
+    public static String apply() { return t("Apply", "تطبيق"); }
 }

@@ -18,7 +18,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 const MAGIC: &[u8; 4] = b"BRS1";
-const FORMAT_VERSION: u16 = 1;
+const FORMAT_VERSION: u16 = 2;
 const FLAG_COMPRESSED: u16 = 1;
 const MAX_UNCOMPRESSED_BYTES: usize = 128 * 1024 * 1024;
 const MAX_LZ_DIST: usize = 32767;
@@ -319,6 +319,20 @@ pub fn save_project(engine: &Engine) -> Vec<u8> {
         w.bool(obj.locked);
         w.i32(obj.parent_id.map(|p| p as i32).unwrap_or(-1));
         w.u32(obj.collection_id);
+        if let Some(ref c) = obj.curve {
+            w.bool(true);
+            w.u8(c.curve_type as u8);
+            w.bool(c.closed);
+            w.f32(c.bevel_radius);
+            w.u32(c.bevel_segments as u32);
+            w.u32(c.resolution as u32);
+            w.u32(c.points.len() as u32);
+            for &p in &c.points {
+                w.vec3(p);
+            }
+        } else {
+            w.bool(false);
+        }
     }
 
     // 6. Selection
@@ -355,7 +369,7 @@ pub fn load_project(engine: &mut Engine, bytes: &[u8]) -> Result<String, String>
         return Err("Invalid .brs file header".to_string());
     }
     let version = u16::from_le_bytes([bytes[4], bytes[5]]);
-    if version != FORMAT_VERSION {
+    if version != 1 && version != FORMAT_VERSION {
         return Err(format!("Unsupported .brs version: {version}"));
     }
     let flags = u16::from_le_bytes([bytes[6], bytes[7]]);
@@ -499,6 +513,31 @@ pub fn load_project(engine: &mut Engine, bytes: &[u8]) -> Result<String, String>
         } else {
             default_col_id
         };
+        let curve = if version >= 2 && r.bool()? {
+            let ct = crate::curves_gen::CurveType::from_i32(r.u8()? as i32);
+            let closed = r.bool()?;
+            let bevel_radius = r.f32()?.clamp(0.02, 2.0);
+            let bevel_segments = (r.u32()? as usize).clamp(4, 32);
+            let resolution = (r.u32()? as usize).clamp(6, 96);
+            let p_count = r.u32()? as usize;
+            if p_count > 1024 {
+                return Err("BRS curve has too many control points".to_string());
+            }
+            let mut points = Vec::with_capacity(p_count);
+            for _ in 0..p_count {
+                points.push(r.vec3()?);
+            }
+            Some(crate::curves_gen::CurveData {
+                curve_type: ct,
+                points,
+                closed,
+                bevel_radius,
+                bevel_segments,
+                resolution,
+            })
+        } else {
+            None
+        };
         objects.push(SceneObject {
             id,
             name,
@@ -521,6 +560,7 @@ pub fn load_project(engine: &mut Engine, bytes: &[u8]) -> Result<String, String>
                 None
             },
             collection_id: col_id,
+            curve,
         });
         next_id = next_id.max(id.saturating_add(1));
     }
@@ -583,6 +623,7 @@ pub fn load_project(engine: &mut Engine, bytes: &[u8]) -> Result<String, String>
     engine.transform_space = transform_space;
     engine.snap = snap;
     engine.cursor_pos = cursor_pos;
+    engine.exit_edit_mode_silent();
     engine.measure_points.clear();
     engine.drag_live_label.clear();
 

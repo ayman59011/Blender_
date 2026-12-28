@@ -77,26 +77,41 @@ struct ClipboardItem {
     transform: Transform,
     material: Material,
     collection_id: u32,
+    curve: Option<crate::curves_gen::CurveData>,
 }
 
+use crate::bmesh::{BMesh, FalloffType, SelectElement};
+use crate::scene::InteractionMode;
+use std::collections::{HashMap, HashSet};
+
 #[derive(Clone, Debug)]
-struct DragSnapshot {
+pub(crate) struct DragSnapshot {
     id: u32,
     initial_local: Transform,
     initial_world: Mat4,
     parent_world_inv: Mat4,
 }
 
+#[derive(Clone, Debug)]
+pub(crate) struct EditDragState {
+    pub initial_verts: Vec<Vec3>,
+    pub weights: HashMap<u32, f32>,
+    pub pivot_local: Vec3,
+}
+
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
-enum DragMode {
+pub(crate) enum DragMode {
     None,
     Orbit,
     Transform { handle: GizmoHandle },
+    EditTransform { handle: GizmoHandle },
+    Gesture { tool: ToolMode },
 }
 
 pub struct Engine {
     pub scene: Scene,
     pub camera: OrbitCamera,
+    pub mode: InteractionMode,
     pub shading: ShadingMode,
     pub tool: ToolMode,
     pub axis: AxisConstraint,
@@ -112,17 +127,33 @@ pub struct Engine {
     pub state_version: u64,
     pub overlay_version: u64,
 
+    // Edit Mode (`BMesh`) state (Phase 3 v0.4)
+    pub edit_element: SelectElement,
+    pub edit_bmesh: Option<BMesh>,
+    pub edit_object_id: Option<u32>,
+    pub edit_sel_verts: HashSet<u32>,
+    pub edit_sel_edges: HashSet<(u32, u32)>,
+    pub edit_sel_faces: HashSet<usize>,
+    pub edit_active_edge: Option<(u32, u32)>,
+    pub edit_active_face: Option<usize>,
+    pub prop_edit_enabled: bool,
+    pub prop_edit_radius: f32,
+    pub prop_edit_falloff: FalloffType,
+    pub edit_gesture_pts: Vec<Vec2>,
+    pub(crate) edit_drag: Option<EditDragState>,
+    pub(crate) edit_undo_stack: Vec<BMesh>,
+
     clipboard: Vec<ClipboardItem>,
-    drag_mode: DragMode,
-    down_pos: Vec2,
-    last_pos: Vec2,
-    drag_total_px: Vec2,
-    moved_during_touch: bool,
-    drag_undo_pushed: bool,
-    drag_snapshots: Vec<DragSnapshot>,
-    drag_pivot_world: Vec3,
-    drag_basis: [Vec3; 3],
-    drag_plane_start: Option<Vec3>,
+    pub(crate) drag_mode: DragMode,
+    pub(crate) down_pos: Vec2,
+    pub(crate) last_pos: Vec2,
+    pub(crate) drag_total_px: Vec2,
+    pub(crate) moved_during_touch: bool,
+    pub(crate) drag_undo_pushed: bool,
+    pub(crate) drag_snapshots: Vec<DragSnapshot>,
+    pub(crate) drag_pivot_world: Vec3,
+    pub(crate) drag_basis: [Vec3; 3],
+    pub(crate) drag_plane_start: Option<Vec3>,
     last_two_dist: f32,
     last_two_mid: Vec2,
     two_finger_active: bool,
@@ -133,6 +164,7 @@ impl Default for Engine {
         Self {
             scene: Scene::default(),
             camera: OrbitCamera::default(),
+            mode: InteractionMode::Object,
             shading: ShadingMode::Solid,
             tool: ToolMode::Move,
             axis: AxisConstraint::All,
@@ -147,6 +179,20 @@ impl Default for Engine {
             status_message: "Ready".to_string(),
             state_version: 1,
             overlay_version: 1,
+            edit_element: SelectElement::Face,
+            edit_bmesh: None,
+            edit_object_id: None,
+            edit_sel_verts: HashSet::new(),
+            edit_sel_edges: HashSet::new(),
+            edit_sel_faces: HashSet::new(),
+            edit_active_edge: None,
+            edit_active_face: None,
+            prop_edit_enabled: false,
+            prop_edit_radius: 1.25,
+            prop_edit_falloff: FalloffType::Smooth,
+            edit_gesture_pts: Vec::new(),
+            edit_drag: None,
+            edit_undo_stack: Vec::new(),
             clipboard: Vec::new(),
             drag_mode: DragMode::None,
             down_pos: Vec2::ZERO,
@@ -205,6 +251,11 @@ impl Engine {
     }
 
     pub fn active_world_pos(&self) -> Option<Vec3> {
+        if self.mode == InteractionMode::Edit {
+            if let Some(p) = self.edit_selection_world_center() {
+                return Some(p);
+            }
+        }
         let obj = self.scene.selected()?;
         let wm = self.scene.world_matrix(obj.id);
         Some(Vec3::new(wm.m[12], wm.m[13], wm.m[14]))
@@ -242,7 +293,7 @@ impl Engine {
         }
     }
 
-    fn plane_spec(handle: GizmoHandle, basis: [Vec3; 3]) -> Option<(Vec3, Vec3, Vec3)> {
+    pub(crate) fn plane_spec(handle: GizmoHandle, basis: [Vec3; 3]) -> Option<(Vec3, Vec3, Vec3)> {
         // Returns (plane_normal, u_axis, v_axis)
         match handle {
             GizmoHandle::PlaneXY => Some((basis[2], basis[0], basis[1])),
@@ -252,7 +303,7 @@ impl Engine {
         }
     }
 
-    fn axis_vec(handle: GizmoHandle, basis: [Vec3; 3]) -> Option<Vec3> {
+    pub(crate) fn axis_vec(handle: GizmoHandle, basis: [Vec3; 3]) -> Option<Vec3> {
         match handle {
             GizmoHandle::AxisX => Some(basis[0]),
             GizmoHandle::AxisY => Some(basis[1]),
@@ -510,14 +561,26 @@ impl Engine {
             return;
         }
 
+        if matches!(self.tool, ToolMode::BoxSelect | ToolMode::LassoSelect | ToolMode::Knife) {
+            self.edit_gesture_pts.clear();
+            self.edit_gesture_pts.push(Vec2::new(x, y));
+            self.drag_mode = DragMode::Gesture { tool: self.tool };
+            return;
+        }
+
         let handle = self.hit_test_gizmo(x, y);
         if handle != GizmoHandle::None {
-            self.begin_transform_drag(handle, x, y);
+            if self.mode == InteractionMode::Edit {
+                self.begin_edit_transform_drag(handle, x, y);
+            } else {
+                self.begin_transform_drag(handle, x, y);
+            }
             return;
         }
 
         // With an explicit axis lock active, dragging on any selected unlocked object transforms along it.
-        if matches!(self.tool, ToolMode::Move | ToolMode::Rotate | ToolMode::Scale)
+        if self.mode == InteractionMode::Object
+            && matches!(self.tool, ToolMode::Move | ToolMode::Rotate | ToolMode::Scale)
             && self.axis != AxisConstraint::All
         {
             if let Some(picked) = self.pick_object(x, y) {
@@ -560,12 +623,46 @@ impl Engine {
                 self.apply_drag_transform(handle, x, y);
                 self.mark_dirty();
             }
+            DragMode::EditTransform { handle } => {
+                if !self.drag_undo_pushed && self.moved_during_touch {
+                    self.scene.push_undo();
+                    self.drag_undo_pushed = true;
+                }
+                self.apply_edit_drag_transform(handle, x, y);
+                self.mark_dirty();
+            }
+            DragMode::Gesture { tool } => {
+                if tool == ToolMode::LassoSelect {
+                    if self.edit_gesture_pts.last().is_none_or(|p| p.distance(cur) > 8.0)
+                        && self.edit_gesture_pts.len() < 256
+                    {
+                        self.edit_gesture_pts.push(cur);
+                    }
+                } else if self.edit_gesture_pts.len() == 1 {
+                    self.edit_gesture_pts.push(cur);
+                } else if let Some(last) = self.edit_gesture_pts.last_mut() {
+                    *last = cur;
+                }
+            }
             DragMode::None => {}
         }
     }
 
     pub fn touch_up(&mut self, x: f32, y: f32) {
-        let was_transform = matches!(self.drag_mode, DragMode::Transform { .. });
+        let drag_mode = self.drag_mode;
+        if let DragMode::Gesture { tool } = drag_mode {
+            let pts = std::mem::take(&mut self.edit_gesture_pts);
+            self.drag_mode = DragMode::None;
+            self.two_finger_active = false;
+            if self.moved_during_touch && pts.len() >= 2 {
+                self.finish_gesture_tool(tool, &pts);
+            } else if self.mode == InteractionMode::Edit {
+                self.edit_pick_at(x, y);
+            }
+            return;
+        }
+
+        let was_transform = matches!(drag_mode, DragMode::Transform { .. } | DragMode::EditTransform { .. });
         if !self.moved_during_touch && !self.two_finger_active {
             match self.tool {
                 ToolMode::Cursor => {
@@ -597,7 +694,9 @@ impl Engine {
                     }
                 }
                 _ => {
-                    if let Some(hit_id) = self.pick_object(x, y) {
+                    if self.mode == InteractionMode::Edit {
+                        self.edit_pick_at(x, y);
+                    } else if let Some(hit_id) = self.pick_object(x, y) {
                         if self.multi_select_mode {
                             self.scene.toggle_select(hit_id);
                         } else {
@@ -626,6 +725,7 @@ impl Engine {
         }
         self.drag_mode = DragMode::None;
         self.drag_snapshots.clear();
+        self.edit_drag = None;
         self.drag_plane_start = None;
         self.drag_live_label.clear();
         self.two_finger_active = false;
@@ -671,7 +771,7 @@ impl Engine {
         self.two_finger_active = false;
     }
 
-    fn maybe_snap(&self, val: f32, step: f32) -> f32 {
+    pub(crate) fn maybe_snap(&self, val: f32, step: f32) -> f32 {
         if self.snap.enabled && step > EPS {
             (val / step).round() * step
         } else {
@@ -679,7 +779,7 @@ impl Engine {
         }
     }
 
-    fn maybe_snap_vec3(&self, v: Vec3) -> Vec3 {
+    pub(crate) fn maybe_snap_vec3(&self, v: Vec3) -> Vec3 {
         if !self.snap.enabled {
             v
         } else {
@@ -692,7 +792,7 @@ impl Engine {
         }
     }
 
-    fn project_total_delta_along(&self, axis_dir: Vec3) -> f32 {
+    pub(crate) fn project_total_delta_along(&self, axis_dir: Vec3) -> f32 {
         let vp = self.camera.view_proj();
         let o = self.drag_pivot_world;
         let p0 = vp.mul_vec4(Vec4::new(o.x, o.y, o.z, 1.0)).perspective_div();
@@ -709,7 +809,7 @@ impl Engine {
         }
     }
 
-    fn handle_label(handle: GizmoHandle) -> &'static str {
+    pub(crate) fn handle_label(handle: GizmoHandle) -> &'static str {
         match handle {
             GizmoHandle::AxisX => "X",
             GizmoHandle::AxisY => "Y",
@@ -1049,6 +1149,7 @@ impl Engine {
                             transform: o.transform,
                             material: o.material,
                             collection_id: o.collection_id,
+                            curve: o.curve.clone(),
                         })
                     })
                     .collect();
@@ -1090,6 +1191,7 @@ impl Engine {
                         locked: false,
                         parent_id: None,
                         collection_id: col_id,
+                        curve: item.curve,
                     });
                     pasted.push(id);
                 }
@@ -1457,6 +1559,13 @@ impl Engine {
             None => "null".to_string(),
         };
 
+        let (has_curve, c_type, c_bevel, c_res, c_closed) = if let Some(c) = sel.and_then(|o| o.curve.as_ref()) {
+            (true, c.curve_type as i32, c.bevel_radius, c.resolution as i32, c.closed)
+        } else {
+            (false, 0, 0.14, 24, false)
+        };
+        let edit_stats = self.edit_stats_string();
+
         format!(
             concat!(
                 "{{\"stateVersion\":{},\"collections\":{},\"objects\":{},\"selIds\":{},\"selCount\":{},",
@@ -1464,6 +1573,9 @@ impl Engine {
                 "\"pos\":[{:.3},{:.3},{:.3}],\"rot\":[{:.2},{:.2},{:.2}],\"scale\":[{:.3},{:.3},{:.3}],",
                 "\"color\":[{:.3},{:.3},{:.3}],\"metallic\":{:.2},\"roughness\":{:.2},\"smooth\":{},",
                 "\"verts\":{},\"tris\":{},\"count\":{},\"fps\":{:.0},",
+                "\"mode\":{},\"editElem\":{},\"editStats\":\"{}\",",
+                "\"propEnabled\":{},\"propRadius\":{:.2},\"propFalloff\":{},",
+                "\"hasCurve\":{},\"curveType\":{},\"curveBevel\":{:.3},\"curveRes\":{},\"curveClosed\":{},",
                 "\"shading\":{},\"tool\":{},\"axis\":{},\"ortho\":{},\"grid\":{},",
                 "\"upAxis\":{},\"space\":{},\"multiSelect\":{},",
                 "\"snapEnabled\":{},\"snapMove\":{:.2},\"snapRot\":{:.1},\"snapScale\":{:.2},",
@@ -1500,6 +1612,17 @@ impl Engine {
             self.scene.total_tris(),
             self.scene.objects.len(),
             fps,
+            self.mode as i32,
+            self.edit_element as i32,
+            Self::json_escape(&edit_stats),
+            self.prop_edit_enabled,
+            self.prop_edit_radius,
+            self.prop_edit_falloff as i32,
+            has_curve,
+            c_type,
+            c_bevel,
+            c_res,
+            c_closed,
             self.shading as i32,
             self.tool as i32,
             self.axis as i32,

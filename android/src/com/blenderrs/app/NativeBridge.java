@@ -68,6 +68,20 @@ public final class NativeBridge {
     public static native void pushMaterialUndo();
     public static native void setMaterial(float r, float g, float b, float metallic, float roughness);
 
+    public static native String setInteractionMode(int mode);
+    public static native void setEditElement(int elem);
+    public static native void setProportionalEdit(boolean enabled, float radius, int falloff);
+    public static native String bmeshSelectAction(int action);
+    public static native String bmeshOp(int op, float param1, int param2);
+
+    public static native String booleanOp(int op);
+    public static native String addCurve(int kind, float bevelRadius, int resolution);
+    public static native String updateActiveCurve(float bevelRadius, int resolution, boolean closed);
+    public static native String convertCurveToMesh();
+    public static native String addProcedural(int kind);
+    public static native String addText3d(String text, float size, float depth, float bevel);
+    public static native String spinLathe(int segments, float angleDeg);
+
     public static native void undo();
     public static native void redo();
     public static native void onTrimMemory(int level);

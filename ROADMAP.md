@@ -95,31 +95,31 @@
 
 ---
 
-### المرحلة 3 (`v0.4`) — بنية `BMesh` ووضع التحرير (`Edit Mode`)
+### المرحلة 3 (`v0.4`) — بنية `BMesh` ووضع التحرير (`Edit Mode`) ✅ (مكتملة ضمن `v0.5.0`)
 *الهدف: التحول من محرر كائنات إلى محرر هندسة ثلاثية الأبعاد حقيقي.*
-- بناء وحدة `src/bmesh.rs` بهيكلة `Half-Edge / Radial` أو `Indexed Half-Edge` تدعم الرباعيات (`Quads`) والمضلعات (`N-gons`) لا المثلثات فقط!
-- التبديل النظيف بين **`Object Mode`** و**`Edit Mode`**.
-- أنماط اختيار فرعية: **`Vertex`**, **`Edge`**, **`Face`** + `Select Loop`, `Select Ring`, `Select Linked`, `Select All/Invert`, `Box Select`, `Lasso Select`.
-- **أدوات النمذجة الأساسية:**
-  - `Extrude` (وجه/حافة/نقطة + `Extrude Along Normals`).
-  - `Inset Faces`.
-  - `Bevel` (حواف ونقاط مع تحكم `Segments` و`Width`).
-  - `Loop Cut & Slide` (`Ctrl+R` المكافئ باللمس).
-  - `Knife Tool` (قص الوجوه برسم خط باللمس).
-  - `Merge / Weld` (`At Center`, `By Distance`).
-  - `Dissolve` / `Delete` (Vertex/Edge/Face) / `Fill Face (F)` / `Bridge Edge Loops`.
-- **Proportional Editing (التعديل النسبي):** دائرة تأثير قابلة لتغيير الحجم بسحب إصبعين أو شريط تمرير (`Smooth/Sphere/Sharp/Linear`).
+- [x] بناء وحدة `src/bmesh.rs` بهيكلة مضلعات قابلة للتحرير تدعم الرباعيات (`Quads`) والمضلعات (`N-gons`) مع إزالة أقطار المثلثات تلقائياً (`quadrangulate(8.0)`) وعرض الحواف الحقيقية في الـ Viewport!
+- [x] التبديل النظيف بين **`Object Mode`** و**`Edit Mode`** (`OBJ / EDIT` مع مزامنة `Undo/Redo` وإعادة بناء الـ `BMesh`).
+- [x] أنماط اختيار فرعية: **`Vertex`**, **`Edge`**, **`Face`** + `Select Loop`, `Select Ring`, `Select Linked`, `Select All/None/Invert`, `Box Select`, `Lasso Select` مع طبقة رسم شاشة حية (`SelectionOverlayView`).
+- [x] **أدوات النمذجة الأساسية:**
+  - [x] `Extrude` (وجه/حافة/نقطة + `Extrude Along Normals`).
+  - [x] `Inset Faces`.
+  - [x] `Bevel` (حواف ونقاط مع تحكم `Segments` و`Width`).
+  - [x] `Loop Cut & Slide` (`loop_cut_quad_ring`).
+  - [x] `Knife Tool` (قص الوجوه برسم خط باللمس وإسقاط مستوى القص على الشبكة).
+  - [x] `Merge / Weld` (`At Center`, `By Distance`).
+  - [x] `Dissolve` / `Delete` (Vertex/Edge/Face) / `Fill Face` / `Bridge Edge Loops`.
+- [x] **Proportional Editing (التعديل النسبي):** دائرة تأثير مرئية حول محور التحرير وشريط نصف قطر (`Smooth/Sphere/Sharp/Linear`).
 
 ---
 
-### المرحلة 4 (`v0.5`) — النمذجة المتقدمة، المنحنيات، والبوليانات
+### المرحلة 4 (`v0.5`) — النمذجة المتقدمة، المنحنيات، والبوليانات ✅ (مكتملة ضمن `v0.5.0`)
 *الهدف: بناء أشكال معمارية وصناعية معقّدة بدقة.*
-- **العمليات البوليانية (`Boolean`):** `Union`, `Difference`, `Intersect` (بنية BSP/CSG دقيقة في Rust).
-- **المنحنيات (`Curves`):** `Bézier Curve`, `Path`, `Circle`, تحويل `Curve → Mesh`، و`Sweep / Bevel Profile` لصناعة الأنابيب والحواف والأسلاك.
-- **النصوص ثلاثية الأبعاد (`3D Text`):** تحويل حروف `TTF` (بما فيها الخطوط اللاتينية ثم العربية لاحقاً مع تشكيل `HarfBuzz`-style) إلى شبكات مجسّمة (`Extrude` + `Bevel`).
-- **الأشكال التوليدية الإضافية:** `Gear`, `Pipe`, `Stairs`, `Arch`, `Grid Terrain`, `Monkey-like Test Mesh`.
-- `Spin / Lathe` (تدوير مقطع حول محور لصناعة الأواني والأعمدة).
-- `Triangulate` و`Quadrangulate` (تحويل مثلثات إلى رباعيات قدر الإمكان) و`Check Manifold / Non-Manifold`.
+- [x] **العمليات البوليانية (`Boolean`):** `Union`, `Difference`, `Intersect` (بنية `f64` BSP/CSG دقيقة في `src/boolean_csg.rs`).
+- [x] **المنحنيات (`Curves`):** `Bézier Curve`, `Path`, `Circle`, تحويل `Curve → Mesh`، و`Parallel-Transport Sweep / Bevel Profile` مع حفظ المنحنيات في `.brs v2` (`src/curves_gen.rs`).
+- [x] **النصوص ثلاثية الأبعاد (`3D Text`):** محرّك خطوط شعاعية مجسّمة (`Extrude` + `Bevel`) مدمج بدون مكتبات خارجية للأحرف اللاتينية `A–Z`، `0–9`، `- + . ! _ /` *(دعم ملفات `TTF` الخارجية والتشكيل العربي `HarfBuzz`-style مؤجّل لمرحلة لاحقة)*.
+- [x] **الأشكال التوليدية الإضافية:** `Gear`, `Pipe`, `Stairs`, `Arch`, `Grid Terrain`, `Suzanne-lite`.
+- [x] `Spin / Lathe` (تدوير مقطع حول محور أو شكل مزهرية افتراضي لصناعة الأواني والأعمدة).
+- [x] `Triangulate` و`Quadrangulate` (تحويل مثلثات إلى رباعيات قدر الإمكان) و`Check Manifold / Non-Manifold` مع تقرير الحجم والمساحة السطحية.
 
 ---
 

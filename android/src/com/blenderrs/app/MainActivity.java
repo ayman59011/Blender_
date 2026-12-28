@@ -65,14 +65,22 @@ public class MainActivity extends Activity {
     private static boolean sessionInitialized = false;
 
     private BlenderGLSurfaceView glView;
+    private SelectionOverlayView selectionOverlay;
     private PieMenuView pieMenu;
     private LinearLayout rightDrawer;
     private LinearLayout outlinerList;
+    private LinearLayout editRailGroup;
+    private LinearLayout editModeSection;
+    private LinearLayout advancedSection;
+    private LinearLayout activeCurveSection;
     private TextView hudPill;
     private TextView statusText;
     private TextView statsText;
     private TextView transformReadout;
+    private TextView editStatsBadge;
 
+    private TextView modeToggleBtn;
+    private TextView propRailBtn;
     private TextView orthoBtn;
     private TextView upAxisBtn;
     private TextView gridBtn;
@@ -84,10 +92,17 @@ public class MainActivity extends Activity {
     private TextView panelToggleBtn;
 
     private final TextView[] shadingBtns = new TextView[4];
-    private final TextView[] toolBtns = new TextView[6];
+    private final TextView[] toolBtns = new TextView[9];
     private final TextView[] axisBtns = new TextView[4];
     private final TextView[] filterBtns = new TextView[3];
+    private final TextView[] editElemBtns = new TextView[3];
+    private final TextView[] falloffBtns = new TextView[4];
 
+    private CheckBox propCheckBox;
+    private SeekBar propRadiusBar;
+    private CheckBox curveClosedBox;
+    private SeekBar curveBevelBar;
+    private SeekBar curveResBar;
     private SeekBar metallicBar;
     private SeekBar roughnessBar;
     private boolean updatingSliders = false;
@@ -102,6 +117,15 @@ public class MainActivity extends Activity {
     private int curShading = 1;
     private int curSpace = 0;
     private int curUpAxis = 0;
+    private int curMode = 0;
+    private int curEditElem = 2;
+    private boolean curPropEnabled = false;
+    private float curPropRadius = 1.25f;
+    private int curPropFalloff = 0;
+    private boolean curHasCurve = false;
+    private float curCurveBevel = 0.14f;
+    private int curCurveRes = 24;
+    private boolean curCurveClosed = false;
     private boolean curSnapEnabled = false;
     private float curSnapMove = 0.5f;
     private float curSnapRot = 15f;
@@ -147,6 +171,14 @@ public class MainActivity extends Activity {
         glView.setOnDoubleTap(() -> glView.queueRenderAction(NativeBridge::frameAll));
         glView.setOnLongPressListener((x, y) -> pieMenu.showAt(x, y));
         root.addView(glView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+        ));
+
+        // 1b. Screen-space Box / Lasso / Knife gesture overlay
+        selectionOverlay = new SelectionOverlayView(this);
+        glView.setOverlayView(selectionOverlay);
+        root.addView(selectionOverlay, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
         ));
@@ -414,6 +446,12 @@ public class MainActivity extends Activity {
         brand.setPadding(dp(8), dp(4), dp(8), dp(4));
         row.addView(brand);
 
+        modeToggleBtn = chipButton(Strings.modeObj(), COL_BTN, COL_TEXT);
+        modeToggleBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        modeToggleBtn.setOnClickListener(v ->
+                runResultAndSync(() -> NativeBridge.setInteractionMode(curMode == 0 ? 1 : 0)));
+        row.addView(modeToggleBtn);
+
         addDivider(row, true);
 
         String[] shadeNames = {Strings.shadeWire(), Strings.shadeSolid(), Strings.shadeMat(), Strings.shadeXRay()};
@@ -537,14 +575,37 @@ public class MainActivity extends Activity {
         rail.setBackground(roundBox(COL_PANEL, dp(10), COL_PANEL_BORDER));
         rail.setPadding(dp(4), dp(6), dp(4), dp(6));
 
-        String[] tools = {"SEL", "G", "R", "S", "CUR", "MSR"};
+        String[] tools = {"SEL", "G", "R", "S", "CUR", "MSR", "BOX", "LSO", "KNF"};
         for (int i = 0; i < tools.length; i++) {
             final int mode = i;
             TextView b = railButton(tools[i], COL_BTN, COL_TEXT);
-            b.setOnClickListener(v -> runAndSync(() -> NativeBridge.setToolMode(mode)));
+            b.setOnClickListener(v -> {
+                glView.setCurrentTool(mode);
+                runAndSync(() -> NativeBridge.setToolMode(mode));
+            });
             toolBtns[i] = b;
             rail.addView(b);
         }
+
+        editRailGroup = new LinearLayout(this);
+        editRailGroup.setOrientation(LinearLayout.VERTICAL);
+        editRailGroup.setGravity(Gravity.CENTER_HORIZONTAL);
+        editRailGroup.setVisibility(View.GONE);
+        addDivider(editRailGroup, false);
+        String[] elems = {"V", "E", "F"};
+        for (int i = 0; i < 3; i++) {
+            final int el = i;
+            TextView eb = railButton(elems[i], COL_BTN, COL_ORANGE);
+            eb.setTypeface(Typeface.DEFAULT_BOLD);
+            eb.setOnClickListener(v -> runAndSync(() -> NativeBridge.setEditElement(el)));
+            editElemBtns[i] = eb;
+            editRailGroup.addView(eb);
+        }
+        propRailBtn = railButton("PRP", COL_BTN, COL_CYAN);
+        propRailBtn.setOnClickListener(v ->
+                runAndSync(() -> NativeBridge.setProportionalEdit(!curPropEnabled, curPropRadius, curPropFalloff)));
+        editRailGroup.addView(propRailBtn);
+        rail.addView(editRailGroup);
 
         addDivider(rail, false);
 
@@ -780,6 +841,147 @@ public class MainActivity extends Activity {
         delBtn.setOnClickListener(v -> runResultAndSync(() -> NativeBridge.editAction(6)));
         content.addView(delBtn);
 
+        // --- EDIT MODE (BMESH) ---
+        editModeSection = new LinearLayout(this);
+        editModeSection.setOrientation(LinearLayout.VERTICAL);
+        editModeSection.setVisibility(View.GONE);
+        editModeSection.addView(sectionHeader(Strings.secEditMode()));
+
+        editStatsBadge = new TextView(this);
+        editStatsBadge.setTextColor(COL_ORANGE);
+        editStatsBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        editStatsBadge.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        editStatsBadge.setPadding(dp(6), dp(3), dp(6), dp(5));
+        editModeSection.addView(editStatsBadge);
+
+        editModeSection.addView(buttonGrid(Strings.bmeshSelectNames(), 3, idx ->
+                runResultAndSync(() -> NativeBridge.bmeshSelectAction(idx)), 0xFF2B323D));
+
+        final float[] opP1 = {0.45f, 0.45f, 0.22f, 0.14f, 0.0f, 0.0f, 0.02f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 15.0f, 0.0f};
+        final int[] opP2 = {0, 0, 0, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+        final int[] opIds = {0, 1, 2, 3, 4, 5, 6, 8, 9, 10, 7, 11, 12, 13};
+        editModeSection.addView(buttonGrid(Strings.bmeshOpNames(), 2, idx -> {
+            final int id = opIds[idx];
+            final float p1 = opP1[idx];
+            final int p2 = opP2[idx];
+            runResultAndSync(() -> NativeBridge.bmeshOp(id, p1, p2));
+        }, 0xFF342E28));
+
+        propCheckBox = new CheckBox(this);
+        propCheckBox.setText(Strings.propEdit());
+        propCheckBox.setTextColor(COL_CYAN);
+        propCheckBox.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        propCheckBox.setOnClickListener(v ->
+                runAndSync(() -> NativeBridge.setProportionalEdit(propCheckBox.isChecked(), curPropRadius, curPropFalloff)));
+        editModeSection.addView(propCheckBox);
+
+        propRadiusBar = new SeekBar(this);
+        propRadiusBar.setMax(50); // 0.2 .. 5.2
+        propRadiusBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onStartTrackingTouch(SeekBar s) {}
+            @Override public void onProgressChanged(SeekBar s, int p, boolean fromUser) {
+                if (!updatingSliders && fromUser) {
+                    curPropRadius = 0.2f + (p / 10f);
+                    glView.queueRenderAction(() ->
+                            NativeBridge.setProportionalEdit(curPropEnabled, curPropRadius, curPropFalloff));
+                }
+            }
+            @Override public void onStopTrackingTouch(SeekBar s) { syncState(); }
+        });
+        editModeSection.addView(propRadiusBar);
+
+        LinearLayout falloffRow = new LinearLayout(this);
+        falloffRow.setOrientation(LinearLayout.HORIZONTAL);
+        String[] falloffNames = Strings.falloffNames();
+        for (int i = 0; i < 4; i++) {
+            final int fid = i;
+            TextView fb = chipButton(falloffNames[i], COL_BTN, COL_TEXT);
+            fb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
+            fb.setOnClickListener(v ->
+                    runAndSync(() -> NativeBridge.setProportionalEdit(curPropEnabled, curPropRadius, fid)));
+            falloffBtns[i] = fb;
+            falloffRow.addView(fb, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        }
+        editModeSection.addView(falloffRow);
+        content.addView(editModeSection);
+
+        // --- BOOLEANS · CURVES · 3D TEXT · PROCEDURAL ---
+        advancedSection = new LinearLayout(this);
+        advancedSection.setOrientation(LinearLayout.VERTICAL);
+        advancedSection.addView(sectionHeader(Strings.secAdvanced()));
+
+        advancedSection.addView(buttonGrid(Strings.boolNames(), 3, idx ->
+                runResultAndSync(() -> NativeBridge.booleanOp(idx)), 0xFF3E2E4A));
+
+        advancedSection.addView(buttonGrid(Strings.curveNames(), 3, idx ->
+                runResultAndSync(() -> NativeBridge.addCurve(idx, 0.14f, 24)), 0xFF283D47));
+
+        activeCurveSection = new LinearLayout(this);
+        activeCurveSection.setOrientation(LinearLayout.VERTICAL);
+        activeCurveSection.setVisibility(View.GONE);
+        activeCurveSection.setPadding(dp(4), dp(4), dp(4), dp(4));
+        activeCurveSection.setBackground(roundBox(0xFF1F2B33, dp(6), 0x442CE3F5));
+        activeCurveSection.addView(smallLabel(Strings.secCurveActive()));
+
+        curveBevelBar = new SeekBar(this);
+        curveBevelBar.setMax(50); // 0.02 .. 0.52
+        curveBevelBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onStartTrackingTouch(SeekBar s) {}
+            @Override public void onProgressChanged(SeekBar s, int p, boolean fromUser) {
+                if (!updatingSliders && fromUser) {
+                    curCurveBevel = 0.02f + (p / 100f);
+                    glView.queueRenderAction(() ->
+                            NativeBridge.updateActiveCurve(curCurveBevel, curCurveRes, curCurveClosed));
+                }
+            }
+            @Override public void onStopTrackingTouch(SeekBar s) { syncState(); }
+        });
+        activeCurveSection.addView(curveBevelBar);
+
+        curveResBar = new SeekBar(this);
+        curveResBar.setMax(60); // 6 .. 66
+        curveResBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onStartTrackingTouch(SeekBar s) {}
+            @Override public void onProgressChanged(SeekBar s, int p, boolean fromUser) {
+                if (!updatingSliders && fromUser) {
+                    curCurveRes = 6 + p;
+                    glView.queueRenderAction(() ->
+                            NativeBridge.updateActiveCurve(curCurveBevel, curCurveRes, curCurveClosed));
+                }
+            }
+            @Override public void onStopTrackingTouch(SeekBar s) { syncState(); }
+        });
+        activeCurveSection.addView(curveResBar);
+
+        curveClosedBox = new CheckBox(this);
+        curveClosedBox.setText(Strings.curveClosed());
+        curveClosedBox.setTextColor(COL_TEXT);
+        curveClosedBox.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        curveClosedBox.setOnClickListener(v -> {
+            curCurveClosed = curveClosedBox.isChecked();
+            runResultAndSync(() -> NativeBridge.updateActiveCurve(curCurveBevel, curCurveRes, curCurveClosed));
+        });
+        activeCurveSection.addView(curveClosedBox);
+
+        TextView cvtBtn = fullWidthButton(Strings.curveToMesh(), 0xFF2D4B5A, 0xFFFFFFFF);
+        cvtBtn.setOnClickListener(v -> runResultAndSync(NativeBridge::convertCurveToMesh));
+        activeCurveSection.addView(cvtBtn);
+        advancedSection.addView(activeCurveSection);
+
+        LinearLayout tsRow = new LinearLayout(this);
+        tsRow.setOrientation(LinearLayout.HORIZONTAL);
+        TextView txt3d = chipButton(Strings.text3dBtn(), 0xFF5A421F, 0xFFFFE5B8);
+        txt3d.setOnClickListener(v -> showText3dDialog());
+        TextView lathe = chipButton(Strings.spinLatheBtn(), 0xFF473A2B, 0xFFFFE5C8);
+        lathe.setOnClickListener(v -> showSpinLatheDialog());
+        tsRow.addView(txt3d, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        tsRow.addView(lathe, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        advancedSection.addView(tsRow);
+
+        advancedSection.addView(buttonGrid(Strings.procNames(), 3, idx ->
+                runResultAndSync(() -> NativeBridge.addProcedural(idx)), 0xFF2E3830));
+        content.addView(advancedSection);
+
         // --- MATERIAL ---
         content.addView(sectionHeader(Strings.secMaterial()));
         LinearLayout swatchRow1 = new LinearLayout(this);
@@ -919,6 +1121,16 @@ public class MainActivity extends Activity {
             boolean grid = s.optBoolean("grid", true);
             curUpAxis = s.optInt("upAxis", 0);
             curSpace = s.optInt("space", 0);
+            curMode = s.optInt("mode", 0);
+            curEditElem = s.optInt("editElem", 2);
+            String editStats = s.optString("editStats", "");
+            curPropEnabled = s.optBoolean("propEnabled", false);
+            curPropRadius = (float) s.optDouble("propRadius", 1.25);
+            curPropFalloff = s.optInt("propFalloff", 0);
+            curHasCurve = s.optBoolean("hasCurve", false);
+            curCurveBevel = (float) s.optDouble("curveBevel", 0.14);
+            curCurveRes = s.optInt("curveRes", 24);
+            curCurveClosed = s.optBoolean("curveClosed", false);
             curMultiSelect = s.optBoolean("multiSelect", false);
             curSnapEnabled = s.optBoolean("snapEnabled", false);
             curSnapMove = (float) s.optDouble("snapMove", 0.5);
@@ -936,10 +1148,48 @@ public class MainActivity extends Activity {
             String status = s.optString("status", "");
             String dragLabel = s.optString("dragLabel", "");
 
+            boolean inEdit = curMode == 1;
+            String modeTag = inEdit && !editStats.isEmpty() ? ("  |  " + editStats) : "";
             statsText.setText(String.format(Locale.US,
-                    "Obj:%d  Sel:%d  V:%d  T:%d  [%s]  %d FPS",
-                    count, selCount, verts, tris, selName.isEmpty() ? "-" : selName, fps));
+                    "Obj:%d  Sel:%d  V:%d  T:%d  [%s]%s  %d FPS",
+                    count, selCount, verts, tris, selName.isEmpty() ? "-" : selName, modeTag, fps));
             statusText.setText(status);
+
+            glView.setCurrentTool(tool);
+            modeToggleBtn.setText(inEdit ? Strings.modeEdit() : Strings.modeObj());
+            highlightChip(modeToggleBtn, inEdit);
+            editRailGroup.setVisibility(inEdit ? View.VISIBLE : View.GONE);
+            for (int i = 0; i < 3; i++) highlightChip(editElemBtns[i], i == curEditElem);
+            highlightChip(propRailBtn, curPropEnabled);
+
+            if (editModeSection != null) {
+                editModeSection.setVisibility(inEdit ? View.VISIBLE : View.GONE);
+            }
+            if (advancedSection != null) {
+                advancedSection.setVisibility(inEdit ? View.GONE : View.VISIBLE);
+            }
+            if (activeCurveSection != null) {
+                activeCurveSection.setVisibility(!inEdit && curHasCurve ? View.VISIBLE : View.GONE);
+            }
+            if (editStatsBadge != null) {
+                editStatsBadge.setText(editStats);
+            }
+            updatingSliders = true;
+            if (propCheckBox != null) propCheckBox.setChecked(curPropEnabled);
+            if (propRadiusBar != null) {
+                propRadiusBar.setProgress(Math.max(0, Math.min(50, Math.round((curPropRadius - 0.2f) * 10f))));
+            }
+            for (int i = 0; i < 4; i++) {
+                if (falloffBtns[i] != null) highlightChip(falloffBtns[i], i == curPropFalloff);
+            }
+            if (curveBevelBar != null) {
+                curveBevelBar.setProgress(Math.max(0, Math.min(50, Math.round((curCurveBevel - 0.02f) * 100f))));
+            }
+            if (curveResBar != null) {
+                curveResBar.setProgress(Math.max(0, Math.min(60, curCurveRes - 6)));
+            }
+            if (curveClosedBox != null) curveClosedBox.setChecked(curCurveClosed);
+            updatingSliders = false;
 
             // Live HUD pill (transform drag or measure readout)
             JSONObject msr = s.optJSONObject("measure");
@@ -969,7 +1219,7 @@ public class MainActivity extends Activity {
             }
 
             for (int i = 0; i < 4; i++) highlightChip(shadingBtns[i], i == curShading);
-            for (int i = 0; i < 6; i++) highlightChip(toolBtns[i], i == tool);
+            for (int i = 0; i < toolBtns.length; i++) highlightChip(toolBtns[i], i == tool);
 
             int[] axisColors = {COL_TEXT, COL_RED, COL_GREEN, COL_BLUE};
             for (int i = 0; i < 4; i++) {
@@ -1274,6 +1524,87 @@ public class MainActivity extends Activity {
                 })
                 .setNegativeButton(Strings.cancel(), null)
                 .show();
+    }
+
+    private void showText3dDialog() {
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+        root.setPadding(dp(16), dp(12), dp(16), dp(8));
+
+        EditText textEt = new EditText(this);
+        textEt.setHint(Strings.text3dHint());
+        textEt.setText("RS3D");
+        textEt.setSingleLine(true);
+        root.addView(textEt);
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        EditText sizeEt = makeNumField("0.80");
+        EditText depthEt = makeNumField("0.22");
+        EditText bevelEt = makeNumField("0.03");
+        row.addView(labeledCell("Size", sizeEt), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(labeledCell("Depth", depthEt), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(labeledCell("Bevel", bevelEt), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        root.addView(row);
+
+        new AlertDialog.Builder(this)
+                .setTitle(Strings.text3dBtn())
+                .setView(root)
+                .setPositiveButton(Strings.apply(), (d, w) -> {
+                    final String txt = textEt.getText().toString();
+                    final float sz = parseFloat(sizeEt, 0.8f);
+                    final float dpth = parseFloat(depthEt, 0.22f);
+                    final float bev = parseFloat(bevelEt, 0.03f);
+                    runResultAndSync(() -> NativeBridge.addText3d(txt, sz, dpth, bev));
+                })
+                .setNegativeButton(Strings.cancel(), null)
+                .show();
+    }
+
+    private void showSpinLatheDialog() {
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.HORIZONTAL);
+        root.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+        root.setPadding(dp(16), dp(12), dp(16), dp(8));
+
+        EditText segEt = makeNumField("24");
+        EditText angEt = makeNumField("360");
+        root.addView(labeledCell("Segments", segEt), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        root.addView(labeledCell("Angle°", angEt), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        new AlertDialog.Builder(this)
+                .setTitle(Strings.spinLatheBtn())
+                .setView(root)
+                .setPositiveButton(Strings.apply(), (d, w) -> {
+                    final int segs = Math.round(parseFloat(segEt, 24f));
+                    final float ang = parseFloat(angEt, 360f);
+                    runResultAndSync(() -> NativeBridge.spinLathe(segs, ang));
+                })
+                .setNegativeButton(Strings.cancel(), null)
+                .show();
+    }
+
+    private EditText makeNumField(String initial) {
+        EditText et = new EditText(this);
+        et.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL | InputType.TYPE_NUMBER_FLAG_SIGNED);
+        et.setText(initial);
+        et.setSingleLine(true);
+        et.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        return et;
+    }
+
+    private LinearLayout labeledCell(String label, EditText et) {
+        LinearLayout cell = new LinearLayout(this);
+        cell.setOrientation(LinearLayout.VERTICAL);
+        cell.setPadding(dp(3), dp(4), dp(3), 0);
+        TextView tv = new TextView(this);
+        tv.setText(label);
+        tv.setTextColor(COL_ORANGE);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
+        cell.addView(tv);
+        cell.addView(et);
+        return cell;
     }
 
     private void showSnapDialog() {

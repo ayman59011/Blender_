@@ -1,11 +1,12 @@
 #![cfg(target_os = "android")]
 
+use crate::bmesh::SelectElement;
 use crate::camera::UpAxis;
 use crate::engine::{Engine, GizmoHandle, LightPreset};
 use crate::gl::raw::*;
 use crate::math::{Mat4, Vec3, PI};
 use crate::mesh::{Mesh, Vertex};
-use crate::scene::{ShadingMode, ToolMode};
+use crate::scene::{InteractionMode, ShadingMode, ToolMode};
 use std::collections::{HashMap, HashSet};
 use std::ffi::{c_void, CString};
 use std::mem::size_of;
@@ -104,6 +105,14 @@ pub struct Renderer {
     overlay_vbo: GLuint,
     overlay_count: GLsizei,
     last_overlay_versions: (u64, u64),
+
+    edit_line_vao: GLuint,
+    edit_line_vbo: GLuint,
+    edit_line_count: GLsizei,
+    edit_face_vao: GLuint,
+    edit_face_vbo: GLuint,
+    edit_face_count: GLsizei,
+    last_edit_key: (u64, u64, i32, u32, bool),
 
     triad_vao: GLuint,
     triad_vbo: GLuint,
@@ -597,6 +606,95 @@ fn build_overlay_data(engine: &Engine) -> Vec<f32> {
     data
 }
 
+fn push_tri_colored(buf: &mut Vec<f32>, a: Vec3, b: Vec3, c: Vec3, color: [f32; 4]) {
+    buf.extend_from_slice(&[a.x, a.y, a.z, color[0], color[1], color[2], color[3]]);
+    buf.extend_from_slice(&[b.x, b.y, b.z, color[0], color[1], color[2], color[3]]);
+    buf.extend_from_slice(&[c.x, c.y, c.z, color[0], color[1], color[2], color[3]]);
+}
+
+fn build_edit_overlay_data(engine: &Engine) -> (Vec<f32>, Vec<f32>) {
+    let mut lines = Vec::new();
+    let mut faces = Vec::new();
+    let Some(ref bm) = engine.edit_bmesh else {
+        return (lines, faces);
+    };
+
+    let col_edge = [0.09, 0.11, 0.15, 0.88];
+    let col_sel_edge = [1.0, 0.58, 0.12, 1.0];
+    let col_active_edge = [1.0, 0.92, 0.30, 1.0];
+    let col_sel_face = [1.0, 0.55, 0.12, 0.36];
+    let col_active_face = [1.0, 0.72, 0.24, 0.48];
+    let col_vert = [0.12, 0.14, 0.18, 0.92];
+    let col_sel_vert = [1.0, 0.62, 0.12, 1.0];
+
+    let mut sel_face_edges: HashSet<(u32, u32)> = HashSet::new();
+    for &fi in &engine.edit_sel_faces {
+        if let Some(f) = bm.faces.get(fi) {
+            for i in 0..f.verts.len() {
+                sel_face_edges.insert(crate::bmesh::edge_key(
+                    f.verts[i],
+                    f.verts[(i + 1) % f.verts.len()],
+                ));
+            }
+            let fc = if engine.edit_active_face == Some(fi) {
+                col_active_face
+            } else {
+                col_sel_face
+            };
+            for [a, b, c] in bm.triangulate_face_indices(&f.verts) {
+                if let (Some(va), Some(vb), Some(vc)) = (
+                    bm.verts.get(a as usize),
+                    bm.verts.get(b as usize),
+                    bm.verts.get(c as usize),
+                ) {
+                    push_tri_colored(&mut faces, va.pos, vb.pos, vc.pos, fc);
+                }
+            }
+        }
+    }
+
+    // True polygon wireframe edges (no quad triangulation diagonals!)
+    for ek in bm.edge_list() {
+        let (Some(va), Some(vb)) = (bm.verts.get(ek.0 as usize), bm.verts.get(ek.1 as usize)) else {
+            continue;
+        };
+        let col = if engine.edit_element == SelectElement::Edge && engine.edit_active_edge == Some(ek) {
+            col_active_edge
+        } else if (engine.edit_element == SelectElement::Edge && engine.edit_sel_edges.contains(&ek))
+            || (engine.edit_element == SelectElement::Face && sel_face_edges.contains(&ek))
+            || (engine.edit_element == SelectElement::Vertex
+                && engine.edit_sel_verts.contains(&ek.0)
+                && engine.edit_sel_verts.contains(&ek.1))
+        {
+            col_sel_edge
+        } else {
+            col_edge
+        };
+        push_line(&mut lines, va.pos, vb.pos, col);
+    }
+
+    // Vertex diamonds (all vertices in Vertex mode, selected vertices in Edge/Face mode)
+    let mut max_r = 0.0f32;
+    for v in &bm.verts {
+        max_r = max_r.max(v.pos.length());
+    }
+    let marker_r = (max_r * 0.022).clamp(0.018, 0.065);
+    if engine.edit_element == SelectElement::Vertex {
+        for (i, v) in bm.verts.iter().enumerate() {
+            let vi = i as u32;
+            let selected = engine.edit_sel_verts.contains(&vi);
+            push_diamond(
+                &mut lines,
+                v.pos,
+                if selected { marker_r * 1.35 } else { marker_r * 0.85 },
+                if selected { col_sel_vert } else { col_vert },
+            );
+        }
+    }
+
+    (lines, faces)
+}
+
 fn create_line_vao(data: &[f32]) -> (GLuint, GLuint, GLsizei) {
     unsafe {
         let mut vao = 0;
@@ -718,6 +816,8 @@ impl Renderer {
         let (cursor_vao, cursor_vbo, cursor_count) = create_line_vao(&cursor_data);
 
         let (overlay_vao, overlay_vbo, overlay_count) = create_line_vao(&[]);
+        let (edit_line_vao, edit_line_vbo, edit_line_count) = create_line_vao(&[]);
+        let (edit_face_vao, edit_face_vbo, edit_face_count) = create_line_vao(&[]);
 
         let mut triad_data = Vec::new();
         push_line(&mut triad_data, Vec3::ZERO, Vec3::X, [0.95, 0.28, 0.30, 1.0]);
@@ -732,7 +832,7 @@ impl Renderer {
             glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
         }
 
-        log_info("OpenGL ES 3.0 Renderer v0.3.0 initialized successfully");
+        log_info("OpenGL ES 3.0 Renderer v0.5.0 initialized successfully");
 
         Ok(Self {
             mesh_prog,
@@ -760,6 +860,13 @@ impl Renderer {
             overlay_vbo,
             overlay_count,
             last_overlay_versions: (0, 0),
+            edit_line_vao,
+            edit_line_vbo,
+            edit_line_count,
+            edit_face_vao,
+            edit_face_vbo,
+            edit_face_count,
+            last_edit_key: (0, 0, -1, 0, false),
             triad_vao,
             triad_vbo,
             triad_count,
@@ -1099,6 +1206,86 @@ impl Renderer {
                 glBindVertexArray(0);
             }
 
+            // 3c-edit. Edit Mode BMesh overlay (selected faces, true polygon edges, vertex markers)
+            if engine.mode == InteractionMode::Edit {
+                if let Some(wm) = engine.edit_active_model_matrix() {
+                    let ekey = (
+                        engine.overlay_version,
+                        engine.state_version,
+                        engine.edit_element as i32,
+                        engine.edit_object_id.unwrap_or(0),
+                        engine.prop_edit_enabled,
+                    );
+                    if self.last_edit_key != ekey {
+                        let (ldata, fdata) = build_edit_overlay_data(engine);
+                        glBindBuffer(GL_ARRAY_BUFFER, self.edit_line_vbo);
+                        if !ldata.is_empty() {
+                            glBufferData(
+                                GL_ARRAY_BUFFER,
+                                (ldata.len() * size_of::<f32>()) as GLsizeiptr,
+                                ldata.as_ptr() as *const c_void,
+                                GL_DYNAMIC_DRAW,
+                            );
+                        }
+                        self.edit_line_count = (ldata.len() / 7) as GLsizei;
+
+                        glBindBuffer(GL_ARRAY_BUFFER, self.edit_face_vbo);
+                        if !fdata.is_empty() {
+                            glBufferData(
+                                GL_ARRAY_BUFFER,
+                                (fdata.len() * size_of::<f32>()) as GLsizeiptr,
+                                fdata.as_ptr() as *const c_void,
+                                GL_DYNAMIC_DRAW,
+                            );
+                        }
+                        self.edit_face_count = (fdata.len() / 7) as GLsizei;
+                        self.last_edit_key = ekey;
+                    }
+
+                    let emvp = vp * wm;
+                    glUseProgram(self.line_prog.id);
+                    glUniformMatrix4fv(self.line_prog.u_mvp, 1, GL_FALSE, emvp.m.as_ptr());
+
+                    if self.edit_face_count > 0 {
+                        glDepthMask(GL_FALSE);
+                        glEnable(GL_POLYGON_OFFSET_FILL);
+                        glPolygonOffset(-1.5, -1.5);
+                        glUniform1f(self.line_prog.u_alpha, 1.0);
+                        glBindVertexArray(self.edit_face_vao);
+                        glDrawArrays(GL_TRIANGLES, 0, self.edit_face_count);
+                        glDisable(GL_POLYGON_OFFSET_FILL);
+                        glDepthMask(GL_TRUE);
+                    }
+
+                    if self.edit_line_count > 0 {
+                        glUniform1f(self.line_prog.u_alpha, 1.0);
+                        glLineWidth(2.4);
+                        glBindVertexArray(self.edit_line_vao);
+                        glDrawArrays(GL_LINES, 0, self.edit_line_count);
+                        glBindVertexArray(0);
+                    }
+
+                    // Proportional editing radius billboard ring
+                    if engine.prop_edit_enabled {
+                        if let Some(pivot) = engine.edit_selection_world_center() {
+                            let r = engine.prop_edit_radius;
+                            let pmodel = Mat4::from_basis(pivot, cam_right * r, cam_up * r, -cam_fwd * r);
+                            let pmvp = vp * pmodel;
+                            glDisable(GL_DEPTH_TEST);
+                            glUseProgram(self.outline_prog.id);
+                            glUniformMatrix4fv(self.outline_prog.u_mvp, 1, GL_FALSE, pmvp.m.as_ptr());
+                            glUniform1f(self.outline_prog.u_thickness, 0.0);
+                            glUniform4f(self.outline_prog.u_color, 0.90, 0.95, 1.0, 0.72);
+                            glLineWidth(2.0);
+                            glBindVertexArray(self.trackball_vao);
+                            glDrawArrays(GL_LINES, 0, self.trackball_count);
+                            glBindVertexArray(0);
+                            glEnable(GL_DEPTH_TEST);
+                        }
+                    }
+                }
+            }
+
             // 3d. Overlays: Parent relationship dashed lines + Measure ruler & angle arc
             let ov_key = (engine.overlay_version, engine.state_version);
             if self.last_overlay_versions != ov_key {
@@ -1266,6 +1453,8 @@ impl Drop for Renderer {
             glDeleteVertexArrays(1, &self.glyph_vao);
             glDeleteVertexArrays(1, &self.cursor_vao);
             glDeleteVertexArrays(1, &self.overlay_vao);
+            glDeleteVertexArrays(1, &self.edit_line_vao);
+            glDeleteVertexArrays(1, &self.edit_face_vao);
             glDeleteVertexArrays(1, &self.triad_vao);
             glDeleteBuffers(1, &self.grid_vbo);
             glDeleteBuffers(1, &self.gizmo_vbo);
@@ -1273,6 +1462,8 @@ impl Drop for Renderer {
             glDeleteBuffers(1, &self.glyph_vbo);
             glDeleteBuffers(1, &self.cursor_vbo);
             glDeleteBuffers(1, &self.overlay_vbo);
+            glDeleteBuffers(1, &self.edit_line_vbo);
+            glDeleteBuffers(1, &self.edit_face_vbo);
             glDeleteBuffers(1, &self.triad_vbo);
         }
     }
