@@ -8,7 +8,9 @@ pub mod camera;
 pub mod compute_kernels;
 pub mod curves_gen;
 pub mod edit;
+pub mod import_gltf_rig;
 pub mod vulkan_backend;
+pub mod vulkan_compute;
 pub mod engine;
 pub mod engine_edit;
 pub mod engine_mod_sculpt;
@@ -1436,5 +1438,43 @@ mod tests {
             eng.scene.selected().unwrap().vertex_colors.len(),
             eng.scene.selected().unwrap().mesh.vertices.len()
         );
+    }
+
+    #[test]
+    fn test_v31_v32_spirv_and_rigged_glb_roundtrip() {
+        use crate::engine::Engine;
+        use crate::export_v21_v22::export_animated_skinned_glb;
+        use crate::import_gltf_rig::import_rigged_glb;
+        use crate::vulkan_compute::{
+            is_valid_spirv, spirv_summary, PHYSICS_BURST_SPV, SCULPT_SMOOTH_SPV, VERTEX_AO_SPV,
+        };
+
+        // 1. Validate all three embedded SPIR-V compute shader binaries
+        assert!(is_valid_spirv(PHYSICS_BURST_SPV), "valid physics_burst.spv");
+        assert!(is_valid_spirv(SCULPT_SMOOTH_SPV), "valid sculpt_smooth.spv");
+        assert!(is_valid_spirv(VERTEX_AO_SPV), "valid vertex_ao.spv");
+        assert!(spirv_summary().contains("SPIR-V embedded"));
+
+        // 2. Round-trip rigged & animated GLB export -> import
+        let mut eng = Engine::default();
+        let cube_id = eng.scene.objects[0].id;
+        eng.add_armature_object().expect("add armature");
+        let arm_id = eng.scene.active_id.unwrap();
+        eng.scene.selected_ids = vec![cube_id, arm_id];
+        eng.scene.active_id = Some(arm_id);
+        eng.parent_auto_weights().expect("auto weights");
+        let _ = eng.insert_keyframe(0); // Loc at frame 1
+        eng.rig.anim.frame = 10.0;
+        let _ = eng.insert_keyframe(0); // Loc at frame 10
+        let glb = export_animated_skinned_glb(&eng);
+        assert_eq!(&glb[0..4], b"glTF");
+
+        let mut eng2 = Engine::default();
+        let msg = import_rigged_glb(&mut eng2, &glb).expect("import rigged glb");
+        assert!(msg.contains("GLB"), "status mentions GLB: {msg}");
+        let has_bones = eng2.rig.armatures.values().any(|a| !a.bones.is_empty());
+        assert!(has_bones, "imported engine should have armature bones");
+        assert!(!eng2.rig.skins.is_empty(), "imported engine should have skin data");
+        assert!(!eng2.rig.anim.tracks.is_empty(), "imported engine should have animation tracks");
     }
 }

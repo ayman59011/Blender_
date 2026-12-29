@@ -63,6 +63,7 @@ public class MainActivity extends Activity {
     private static final int REQ_IMPORT_HDR = 1007;
     private static final int REQ_SAVE_ASSET = 1008;
     private static final int REQ_IMPORT_FOLDER = 1009;
+    private static final int REQ_IMPORT_RIGGED_GLB = 1010;
     private byte[] pendingExportAsset = null;
     private String pendingExportName = "scene.glb";
 
@@ -3863,7 +3864,41 @@ public class MainActivity extends Activity {
             }
         } else if (requestCode == REQ_IMPORT_FOLDER) {
             importFromFolderTree(uri);
+        } else if (requestCode == REQ_IMPORT_RIGGED_GLB) {
+            importRiggedGlbFromUri(uri);
         }
+    }
+
+    private void launchRiggedGlbImport() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        startActivityForResult(intent, REQ_IMPORT_RIGGED_GLB);
+    }
+
+    private void importRiggedGlbFromUri(Uri uri) {
+        new Thread(() -> {
+            try (InputStream is = getContentResolver().openInputStream(uri)) {
+                if (is == null) throw new Exception("Unable to open stream");
+                byte[] bytes = readAllBytes(is);
+                glView.queueRenderAction(() -> {
+                    final String res = NativeBridge.importRiggedGlb(bytes);
+                    final String json = NativeBridge.getStateJson();
+                    runOnUiThread(() -> {
+                        if (res != null && res.startsWith("ERR:")) {
+                            showErrorDialog(Strings.errTitle(), res.substring(4));
+                        } else {
+                            hasUnsavedChanges = true;
+                            toast(res);
+                        }
+                        lastOutlinerSignature = "";
+                        applyStateJson(json);
+                    });
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> showErrorDialog(Strings.errTitle(), String.valueOf(e.getMessage())));
+            }
+        }).start();
     }
 
     private void showExportDialog() {
@@ -4560,7 +4595,7 @@ public class MainActivity extends Activity {
         card.addView(title);
 
         TextView sub = new TextView(this);
-        sub.setText(Strings.t("Pure Rust 3D Editor · v3.0.1", "محرر ثلاثي الأبعاد بـ Rust · v3.0.1"));
+        sub.setText(Strings.t("Pure Rust 3D Editor · v3.2.0", "محرر ثلاثي الأبعاد بـ Rust · v3.2.0"));
         sub.setTextColor(COL_MUTED);
         sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         sub.setPadding(0, dp(4), 0, dp(18));
@@ -4635,6 +4670,7 @@ public class MainActivity extends Activity {
                 Strings.t("Save Project (.brs)", "حفظ مشروع (.brs)"),
                 Strings.t("Open Project (.brs)", "فتح مشروع (.brs)"),
                 Strings.t("Import 3D Model", "استيراد نموذج 3D"),
+                Strings.t("Import Rigged GLB (Skins/Anim)", "استيراد GLB متحرك (عظام وحركة)"),
                 Strings.t("Import glTF Folder", "استيراد مجلد glTF"),
                 Strings.t("Export...", "تصدير متقدم..."),
                 Strings.t("Share GLB", "مشاركة GLB"),
@@ -4653,15 +4689,16 @@ public class MainActivity extends Activity {
                         case 1: launchSaveBrs(); break;
                         case 2: launchOpenBrs(); break;
                         case 3: launchImportPicker(); break;
-                        case 4: launchFolderImport(); break;
-                        case 5: showExportDialog(); break;
-                        case 6: exportAndShareOrSave(0, false, true, 1.0f, false, true); break;
-                        case 7: showPrintCheckDialog(); break;
-                        case 8: Strings.toggle(this); recreate(); break;
-                        case 9: toggleProfilerHud(); break;
-                        case 10: showSplitViewDialog(2); break;
-                        case 11: showSettingsDialog(); break;
-                        case 12: finish(); break;
+                        case 4: launchRiggedGlbImport(); break;
+                        case 5: launchFolderImport(); break;
+                        case 6: showExportDialog(); break;
+                        case 7: exportAndShareOrSave(0, false, true, 1.0f, false, true); break;
+                        case 8: showPrintCheckDialog(); break;
+                        case 9: Strings.toggle(this); recreate(); break;
+                        case 10: toggleProfilerHud(); break;
+                        case 11: showSplitViewDialog(2); break;
+                        case 12: showSettingsDialog(); break;
+                        case 13: finish(); break;
                     }
                 })
                 .setNegativeButton(Strings.cancel(), null)
@@ -4860,7 +4897,7 @@ public class MainActivity extends Activity {
         box.addView(undoRow);
 
         new AlertDialog.Builder(this)
-                .setTitle(Strings.t("Settings (v3.0.1)", "الإعدادات (v3.0.1)"))
+                .setTitle(Strings.t("Settings (v3.2.0)", "الإعدادات (v3.2.0)"))
                 .setView(box)
                 .setPositiveButton(Strings.t("AR / EN", "تبديل اللغة"), (d, w) -> {
                     Strings.toggle(this);
@@ -4874,10 +4911,10 @@ public class MainActivity extends Activity {
         glView.queueEvent(() -> {
             final String info = NativeBridge.probeVulkanCaps();
             runOnUiThread(() -> new AlertDialog.Builder(this)
-                    .setTitle(Strings.t("Vulkan & Compute Hardware (v3.0.1)", "عتاد Vulkan والحوسبة (v3.0.1)"))
+                    .setTitle(Strings.t("Vulkan & Compute Hardware (v3.2.0)", "عتاد Vulkan والحوسبة (v3.2.0)"))
                     .setMessage(info + "\n\n" + Strings.t(
-                            "Viewport rasterization stays on OpenGL ES 3.0 for universal stability. Parallel Compute Kernels run via multi-core Rust threads today.",
-                            "يبقى تصيير المشهد على OpenGL ES 3.0 لأقصى استقرار، بينما تعمل نوى الحوسبة المتوازية عبر خيوط Rust متعددة الأنوية."))
+                            "Viewport rasterization stays on OpenGL ES 3.0 for universal stability. PhysicsBurst executes via embedded SPIR-V Vulkan Compute when available (with parallel Rust CPU fallback); Smooth and Vertex AO SPIR-V modules are embedded and currently run on CPU threads.",
+                            "يبقى تصيير المشهد على OpenGL ES 3.0 لأقصى استقرار. تعمل نواة PhysicsBurst عبر Vulkan Compute SPIR-V عند توفره (مع تراجع تلقائي لخيوط Rust على المعالج)، بينما شيدرات التنعيم و AO مدمجة وجاهزة وتعمل حالياً على المعالج."))
                     .setPositiveButton(Strings.t("Use GLES3", "استخدام GLES3"), (d, w) ->
                             runResultAndSync(() -> NativeBridge.setGfxBackend(0)))
                     .setNegativeButton(Strings.close(), null)

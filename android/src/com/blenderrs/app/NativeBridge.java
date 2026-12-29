@@ -226,6 +226,9 @@ public final class NativeBridge {
     public static native String setGfxBackend(int backendId);
     public static native String runComputeKernel(int kind);
 
+    // v3.1.0 & v3.2.0: glTF Rigged & Animated GLB Import
+    public static native String importRiggedGlb(byte[] data);
+
     public static native void undo();
     public static native void redo();
     public static native void onTrimMemory(int level);

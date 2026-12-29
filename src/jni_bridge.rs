@@ -161,7 +161,7 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_onSurfaceCreated(
         match Renderer::new() {
             Ok(r) => {
                 app.renderer = Some(r);
-                log_info("Rust Renderer v3.0.1 ready");
+                log_info("Rust Renderer v3.2.0 ready");
             }
             Err(e) => {
                 log_error(&format!("Renderer init error: {e}"));
@@ -2517,3 +2517,16 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_runComputeKernel(
     unsafe { new_jstring(env, &msg) }
 }
 
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_importRiggedGlb(
+    env: JNIEnv,
+    _cls: JClass,
+    data: JByteArray,
+) -> JString {
+    let bytes = unsafe { get_byte_array(env, data) };
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let r = crate::import_gltf_rig::import_rigged_glb(&mut app.engine, &bytes);
+        result_to_msg(&mut app.engine, r)
+    });
+    unsafe { new_jstring(env, &msg) }
+}

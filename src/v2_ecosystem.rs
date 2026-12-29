@@ -450,7 +450,11 @@ impl Engine {
 
     pub fn probe_vulkan_backend(&mut self) -> String {
         self.vulkan_caps = crate::vulkan_backend::probe_vulkan();
-        let msg = self.vulkan_caps.summary_line();
+        let msg = format!(
+            "{} | {}",
+            self.vulkan_caps.summary_line(),
+            crate::vulkan_compute::spirv_summary()
+        );
         self.status_message = msg.clone();
         self.mark_dirty();
         msg
@@ -481,8 +485,22 @@ impl Engine {
         }
     }
 
-    /// Dispatches parallel Compute Kernels: `0 = Sculpt Smooth`, `1 = Physics Burst`, `2 = Render Vertex AO`.
+    /// Dispatches Compute Kernels: `0 = Sculpt Smooth`, `1 = Physics Burst`, `2 = Render Vertex AO`.
+    /// For `Physics Burst`, attempts real Vulkan SPIR-V GPU dispatch on Android when available,
+    /// falling back transparently to parallel CPU Rust threads.
     pub fn run_compute_kernel(&mut self, kind: i32) -> Result<String, String> {
+        if kind == 1 && self.vulkan_caps.available && self.vulkan_caps.compute_queue_family.is_some() {
+            if let Ok((avg_y, us)) =
+                crate::vulkan_compute::dispatch_physics_spirv(2048, 12, self.sim.gravity)
+            {
+                let msg = format!(
+                    "Vulkan-SPIRV[PhysicsBurst]: 2048x12 | avg_y={avg_y:.2} | {:.2}ms",
+                    us as f32 / 1000.0
+                );
+                self.status_message = msg.clone();
+                return Ok(msg);
+            }
+        }
         let rep = match kind {
             0 => {
                 self.scene.push_undo();
