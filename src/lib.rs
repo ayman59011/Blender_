@@ -1538,4 +1538,34 @@ mod tests {
             assert!(glsl.contains("procNoise("), "preset {preset} noise helper");
         }
     }
+
+    #[test]
+    fn test_v38_v39_mirror_weights_and_bone_constraints() {
+        use crate::engine::Engine;
+
+        let mut eng = Engine::default();
+        let cube_id = eng.scene.objects[0].id;
+        eng.add_armature_object().expect("add arm");
+        let arm_id = eng.scene.active_id.unwrap();
+        eng.scene.selected_ids = vec![cube_id, arm_id];
+        eng.scene.active_id = Some(arm_id);
+        eng.parent_auto_weights().expect("auto weights");
+
+        // 1. v3.8 Mirror Weight Paint across X=0
+        eng.scene.selected_ids = vec![cube_id];
+        eng.scene.active_id = Some(cube_id);
+        let m_msg = eng.weight_mirror_x().expect("mirror weights");
+        assert!(m_msg.contains("Mirrored weights"), "{m_msg}");
+
+        // 2. v3.9 Bone Constraints (CopyLoc, CopyRot, TrackTo, LimitRot, Floor)
+        eng.scene.selected_ids = vec![arm_id];
+        eng.scene.active_id = Some(arm_id);
+        for kind in 0..=4 {
+            let msg = eng.add_bone_constraint(kind, 0.85).expect("add constraint");
+            assert!(msg.contains("Constraint added"), "{msg}");
+        }
+        assert_eq!(eng.rig.armatures.get(&arm_id).unwrap().constraints.len(), 5);
+        let clr = eng.clear_bone_constraints().expect("clear constraints");
+        assert!(clr.contains("Cleared 5"), "{clr}");
+    }
 }

@@ -1940,6 +1940,31 @@ public class MainActivity extends Activity {
         TextView savePoseBtn = fullWidthButton(Strings.savePose(), 0xFF2D4C5A, Color.WHITE);
         savePoseBtn.setOnClickListener(v -> runResultAndSync(() -> NativeBridge.poseSave("")));
         rigSection.addView(savePoseBtn);
+
+        TextView mirrorWBtn = fullWidthButton(
+                Strings.t("Mirror Weights X (-X -> +X)", "تناظر الأوزان X (-X -> +X)"),
+                0xFF2D4652, COL_CYAN);
+        mirrorWBtn.setOnClickListener(v -> runResultAndSync(NativeBridge::weightMirrorX));
+        rigSection.addView(mirrorWBtn);
+
+        rigSection.addView(smallLabel(Strings.t("Bone Constraints (v3.9)", "قيود العظام (v3.9)")));
+        String[] cNames = {
+                Strings.t("CopyLoc", "نسخ موقع"),
+                Strings.t("CopyRot", "نسخ دوران"),
+                Strings.t("TrackTo", "تتبع"),
+                Strings.t("Limit", "تقييد"),
+                Strings.t("Floor", "أرضية"),
+                Strings.t("Clear", "مسح")
+        };
+        rigSection.addView(buttonGrid(cNames, 3, idx -> {
+            if (idx == 5) {
+                runResultAndSync(NativeBridge::clearBoneConstraints);
+            } else {
+                final int kind = idx;
+                runResultAndSync(() -> NativeBridge.addBoneConstraint(kind, 0.85f));
+            }
+        }, 0xFF333948));
+
         poseListBox = new LinearLayout(this);
         poseListBox.setOrientation(LinearLayout.VERTICAL);
         rigSection.addView(poseListBox);
@@ -4779,7 +4804,7 @@ public class MainActivity extends Activity {
         card.addView(title);
 
         TextView sub = new TextView(this);
-        sub.setText(Strings.t("Pure Rust 3D Editor · v3.7.0", "محرر ثلاثي الأبعاد بـ Rust · v3.7.0"));
+        sub.setText(Strings.t("Pure Rust 3D Editor · v3.9.0", "محرر ثلاثي الأبعاد بـ Rust · v3.9.0"));
         sub.setTextColor(COL_MUTED);
         sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         sub.setPadding(0, dp(4), 0, dp(18));
@@ -5081,7 +5106,7 @@ public class MainActivity extends Activity {
         box.addView(undoRow);
 
         new AlertDialog.Builder(this)
-                .setTitle(Strings.t("Settings (v3.7.0)", "الإعدادات (v3.7.0)"))
+                .setTitle(Strings.t("Settings (v3.9.0)", "الإعدادات (v3.9.0)"))
                 .setView(box)
                 .setPositiveButton(Strings.t("AR / EN", "تبديل اللغة"), (d, w) -> {
                     Strings.toggle(this);
@@ -5095,7 +5120,7 @@ public class MainActivity extends Activity {
         glView.queueEvent(() -> {
             final String info = NativeBridge.probeVulkanCaps();
             runOnUiThread(() -> new AlertDialog.Builder(this)
-                    .setTitle(Strings.t("Vulkan & Compute Hardware (v3.7.0)", "عتاد Vulkan والحوسبة (v3.7.0)"))
+                    .setTitle(Strings.t("Vulkan & Compute Hardware (v3.9.0)", "عتاد Vulkan والحوسبة (v3.9.0)"))
                     .setMessage(info + "\n\n" + Strings.t(
                             "Viewport rasterization stays on OpenGL ES 3.0 for universal stability. All 3 embedded SPIR-V compute kernels (SculptSmooth, PhysicsBurst, RenderVertexAO) execute on Vulkan GPU compute when available, with automatic multi-core Rust CPU fallback.",
                             "يبقى تصيير المشهد على OpenGL ES 3.0 لأقصى استقرار. تعمل الآن جميع نوى SPIR-V الثلاث (التنعيم، الفيزياء، و AO) عبر Vulkan GPU Compute عند توفره، مع تراجع تلقائي لخيوط Rust على المعالج."))
@@ -5111,7 +5136,7 @@ public class MainActivity extends Activity {
         glView.queueEvent(() -> {
             final String report = NativeBridge.runComputeBenchmark();
             runOnUiThread(() -> new AlertDialog.Builder(this)
-                    .setTitle(Strings.t("Compute Benchmark (v3.7.0)", "نتيجة قياس السرعة (v3.7.0)"))
+                    .setTitle(Strings.t("Compute Benchmark (v3.9.0)", "نتيجة قياس السرعة (v3.9.0)"))
                     .setMessage(report)
                     .setPositiveButton(Strings.close(), null)
                     .show());

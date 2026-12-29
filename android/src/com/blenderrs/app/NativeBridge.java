@@ -235,6 +235,11 @@ public final class NativeBridge {
     // v3.6.0: Live Shader Graph -> GLSL ES 3.0 compiler
     public static native String getShaderGraphGlsl();
 
+    // v3.8.0 & v3.9.0: Mirror Weight Paint & Bone Constraints
+    public static native String weightMirrorX();
+    public static native String addBoneConstraint(int kind, float influence);
+    public static native String clearBoneConstraints();
+
     public static native void undo();
     public static native void redo();
     public static native void onTrimMemory(int level);

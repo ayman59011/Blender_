@@ -321,6 +321,70 @@ impl Engine {
         Ok("Weights normalized".to_string())
     }
 
+    /// v3.8.0: Mirrors vertex skin weights from -X to +X across the object local X=0 plane.
+    pub fn weight_mirror_x(&mut self) -> Result<String, String> {
+        let id = self.scene.active_id.ok_or("Select a skinned mesh")?;
+        let verts: Vec<Vec3> = self
+            .scene
+            .find(id)
+            .ok_or("Select a skinned mesh")?
+            .mesh
+            .vertices
+            .iter()
+            .map(|v| Vec3::new(v.pos[0], v.pos[1], v.pos[2]))
+            .collect();
+        let s = self.rig.skins.get_mut(&id).ok_or("Mesh has no weights")?;
+        let mirrored = s.mirror_weights_x(&verts, 0.08);
+        self.touch_rig();
+        let msg = format!("Mirrored weights: {mirrored} verts");
+        self.status_message = msg.clone();
+        Ok(msg)
+    }
+
+    /// v3.9.0: Adds a procedural constraint to the active bone and evaluates constraints immediately.
+    pub fn add_bone_constraint(&mut self, kind: i32, influence: f32) -> Result<String, String> {
+        let ck = crate::armature::ConstraintKind::from_i32(kind);
+        let a = self.arm_mut()?;
+        if a.bones.is_empty() {
+            return Err("Armature has no bones".to_string());
+        }
+        a.clamp_active();
+        let bone = a.active_bone;
+        let target = if a.bones[bone].parent >= 0 {
+            a.bones[bone].parent as usize
+        } else if bone > 0 {
+            bone - 1
+        } else {
+            bone
+        };
+        a.constraints.push(crate::armature::BoneConstraint {
+            kind: ck,
+            bone,
+            target,
+            influence: influence.clamp(0.0, 1.0),
+            limit_rad: 45.0f32.to_radians(),
+            floor_y: 0.0,
+        });
+        a.apply_constraints();
+        let count = a.constraints.len();
+        self.touch_rig();
+        let msg = format!("Constraint added: {} (total {count})", ck.name());
+        self.status_message = msg.clone();
+        Ok(msg)
+    }
+
+    /// v3.9.0: Clears all bone constraints on the active armature.
+    pub fn clear_bone_constraints(&mut self) -> Result<String, String> {
+        let a = self.arm_mut()?;
+        let n = a.constraints.len();
+        a.constraints.clear();
+        a.bump();
+        self.touch_rig();
+        let msg = format!("Cleared {n} constraint(s)");
+        self.status_message = msg.clone();
+        Ok(msg)
+    }
+
     pub fn solve_ik_to_cursor(&mut self, chain: i32) -> Result<String, String> {
         let id = self.active_armature_id().ok_or("Select an Armature first")?;
         let wa_inv = self.scene.world_matrix(id).inverse().unwrap_or(Mat4::IDENTITY);

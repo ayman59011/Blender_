@@ -72,19 +72,69 @@ pub struct PoseEntry {
     pub data: Vec<[f32; 9]>,
 }
 
+/// v3.9.0: Procedural bone constraints evaluated on armature pose.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum ConstraintKind {
+    CopyLocation = 0,
+    CopyRotation = 1,
+    TrackTo = 2,
+    LimitRotation = 3,
+    Floor = 4,
+}
+
+impl ConstraintKind {
+    pub fn from_i32(v: i32) -> Self {
+        match v {
+            0 => Self::CopyLocation,
+            1 => Self::CopyRotation,
+            2 => Self::TrackTo,
+            3 => Self::LimitRotation,
+            _ => Self::Floor,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::CopyLocation => "CopyLoc",
+            Self::CopyRotation => "CopyRot",
+            Self::TrackTo => "TrackTo",
+            Self::LimitRotation => "LimitRot",
+            Self::Floor => "Floor",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct BoneConstraint {
+    pub kind: ConstraintKind,
+    pub bone: usize,
+    pub target: usize,
+    pub influence: f32,
+    pub limit_rad: f32,
+    pub floor_y: f32,
+}
+
 #[derive(Clone, Debug)]
 pub struct ArmatureData {
     pub bones: Vec<Bone>,
     pub xray: bool,
     pub active_bone: usize,
     pub poses: Vec<PoseEntry>,
+    pub constraints: Vec<BoneConstraint>,
     /// Bumped on every pose/rest change so GPU matrix caches know to refresh.
     pub revision: u64,
 }
 
 impl Default for ArmatureData {
     fn default() -> Self {
-        Self { bones: Vec::new(), xray: true, active_bone: 0, poses: Vec::new(), revision: 1 }
+        Self {
+            bones: Vec::new(),
+            xray: true,
+            active_bone: 0,
+            poses: Vec::new(),
+            constraints: Vec::new(),
+            revision: 1,
+        }
     }
 }
 
@@ -113,6 +163,52 @@ impl ArmatureData {
         } else if self.active_bone >= self.bones.len() {
             self.active_bone = self.bones.len() - 1;
         }
+    }
+
+    /// Evaluates procedural bone constraints (CopyLoc, CopyRot, TrackTo, LimitRot, Floor).
+    pub fn apply_constraints(&mut self) {
+        let len = self.bones.len();
+        for c in &self.constraints {
+            if c.bone >= len || c.target >= len {
+                continue;
+            }
+            let inf = c.influence.clamp(0.0, 1.0);
+            match c.kind {
+                ConstraintKind::CopyLocation => {
+                    let tgt = self.bones[c.target].pose_loc;
+                    let cur = self.bones[c.bone].pose_loc;
+                    self.bones[c.bone].pose_loc = cur.lerp(tgt, inf);
+                }
+                ConstraintKind::CopyRotation => {
+                    let tgt = self.bones[c.target].pose_rot;
+                    let cur = self.bones[c.bone].pose_rot;
+                    self.bones[c.bone].pose_rot = cur.lerp(tgt, inf);
+                }
+                ConstraintKind::TrackTo => {
+                    let dir = self.bones[c.target].head + self.bones[c.target].pose_loc
+                        - (self.bones[c.bone].head + self.bones[c.bone].pose_loc);
+                    if dir.length_sq() > 1e-6 {
+                        let yaw = dir.x.atan2(dir.z);
+                        let pitch = -dir.y.atan2((dir.x * dir.x + dir.z * dir.z).sqrt());
+                        let cur = self.bones[c.bone].pose_rot;
+                        self.bones[c.bone].pose_rot = cur.lerp(Vec3::new(pitch, yaw, cur.z), inf);
+                    }
+                }
+                ConstraintKind::LimitRotation => {
+                    let lim = c.limit_rad.max(0.05);
+                    let r = &mut self.bones[c.bone].pose_rot;
+                    r.x = r.x.clamp(-lim, lim);
+                    r.y = r.y.clamp(-lim, lim);
+                    r.z = r.z.clamp(-lim, lim);
+                }
+                ConstraintKind::Floor => {
+                    if self.bones[c.bone].pose_loc.y < c.floor_y {
+                        self.bones[c.bone].pose_loc.y = c.floor_y;
+                    }
+                }
+            }
+        }
+        self.bump();
     }
 
     /// Armature-space matrices of every bone in the current pose.
@@ -405,6 +501,43 @@ impl SkinData {
             }
         }
         self.bump();
+    }
+
+    /// v3.8.0: Mirrors bone weights from vertices with x < 0 onto matching vertices with x > 0.
+    pub fn mirror_weights_x(&mut self, verts: &[Vec3], eps: f32) -> usize {
+        let n = self.idx.len().min(verts.len());
+        let max_d2 = eps.max(0.01) * eps.max(0.01);
+        let mut updates: Vec<(usize, [u8; 4], [f32; 4])> = Vec::new();
+        for (i, &vi) in verts.iter().enumerate().take(n) {
+            if vi.x <= 1e-4 {
+                continue;
+            }
+            let target = Vec3::new(-vi.x, vi.y, vi.z);
+            let mut best = None;
+            let mut best_d2 = max_d2;
+            for (j, &vj) in verts.iter().enumerate().take(n) {
+                if vj.x >= 1e-4 {
+                    continue;
+                }
+                let d2 = (vj - target).length_sq();
+                if d2 <= best_d2 {
+                    best_d2 = d2;
+                    best = Some(j);
+                }
+            }
+            if let Some(src) = best {
+                updates.push((i, self.idx[src], self.w[src]));
+            }
+        }
+        let count = updates.len();
+        for (dst, idx, w) in updates {
+            self.idx[dst] = idx;
+            self.w[dst] = w;
+        }
+        if count > 0 {
+            self.normalize();
+        }
+        count
     }
 
     pub fn heat_colors(&self, bone: usize) -> Vec<[f32; 3]> {
