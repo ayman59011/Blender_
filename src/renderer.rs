@@ -81,6 +81,7 @@ struct MeshProgram {
     u_light_col_int: GLint,
     u_skinned: GLint,
     u_bones: GLint,
+    u_instanced: GLint,
 }
 
 impl MeshProgram {
@@ -127,6 +128,7 @@ impl MeshProgram {
             u_light_col_int: uniform_loc(id, "uLightColInt"),
             u_skinned: uniform_loc(id, "uSkinned"),
             u_bones: uniform_loc(id, "uBones"),
+            u_instanced: uniform_loc(id, "uInstanced"),
         }
     }
 }
@@ -259,6 +261,7 @@ pub struct Renderer {
     vcol_vbos: HashMap<u32, (u64, GLuint)>,
     skin_vbos: HashMap<u32, (u64, GLuint, GLuint)>,
     weight_vbos: HashMap<u32, (u64, GLuint)>,
+    inst_vbos: HashMap<u32, (u64, GLuint, usize)>,
 
     /// Keyed by `Arc::as_ptr(&obj.mesh) as usize` so instanced objects share one GPU VBO/VAO!
     gpu_meshes: HashMap<usize, GpuMesh>,
@@ -521,6 +524,8 @@ layout(location = 2) in vec2 aUv;
 layout(location = 4) in vec3 aVColor;
 layout(location = 5) in vec4 aBoneIdx;
 layout(location = 6) in vec4 aBoneW;
+layout(location = 7) in vec4 aInstXform;
+layout(location = 8) in float aInstScale;
 
 uniform mat4 uMvp;
 uniform mat4 uModel;
@@ -528,6 +533,7 @@ uniform mat3 uNormalMat;
 uniform mat4 uLightSpace;
 uniform int uSkinned;
 uniform mat4 uBones[48];
+uniform int uInstanced;
 
 out vec3 vWorldPos;
 out vec3 vNormal;
@@ -552,6 +558,14 @@ void main() {
         }
         pos = (skinM * vec4(aPos, 1.0)).xyz;
         nrm = mat3(skinM) * aNormal;
+    }
+    if (uInstanced != 0) {
+        float c = cos(aInstXform.w);
+        float s = sin(aInstXform.w);
+        float sc = aInstScale;
+        vec3 p_sc = pos * sc;
+        pos = vec3(p_sc.x * c + p_sc.z * s, p_sc.y, -p_sc.x * s + p_sc.z * c) + aInstXform.xyz;
+        nrm = vec3(nrm.x * c + nrm.z * s, nrm.y, -nrm.x * s + nrm.z * c);
     }
     vec4 wp = uModel * vec4(pos, 1.0);
     vWorldPos = wp.xyz;
@@ -1508,6 +1522,7 @@ impl Renderer {
             vcol_vbos: HashMap::new(),
             skin_vbos: HashMap::new(),
             weight_vbos: HashMap::new(),
+            inst_vbos: HashMap::new(),
             gpu_meshes: HashMap::new(),
         })
     }
@@ -1836,6 +1851,14 @@ impl Renderer {
                 false
             }
         });
+        self.inst_vbos.retain(|id, &mut (_, vbo, _)| {
+            if alive_ids.contains(id) && engine.sim.gpu_instances.contains_key(id) {
+                true
+            } else {
+                unsafe { glDeleteBuffers(1, &vbo) };
+                false
+            }
+        });
         if let Some(ref hdr) = engine.env.hdr_env {
             if self.hdr_rev != hdr.revision {
                 self.hdr_tex = Self::upload_mip_texture(self.hdr_tex, hdr.width, hdr.height, &hdr.env_rgba, true);
@@ -1974,6 +1997,29 @@ impl Renderer {
                         }
                         self.weight_vbos.insert(obj.id, (hrev, vbo));
                     }
+                }
+            }
+            if let Some((irev, data)) = engine.sim.gpu_instances.get(&obj.id) {
+                let need_i = self
+                    .inst_vbos
+                    .get(&obj.id)
+                    .is_none_or(|&(rev, _, _)| rev != *irev);
+                if need_i && !data.is_empty() {
+                    let vbo = self.inst_vbos.get(&obj.id).map(|&(_, b, _)| b).unwrap_or_else(|| {
+                        let mut b = 0;
+                        unsafe { glGenBuffers(1, &mut b) };
+                        b
+                    });
+                    unsafe {
+                        glBindBuffer(GL_ARRAY_BUFFER, vbo);
+                        glBufferData(
+                            GL_ARRAY_BUFFER,
+                            (data.len() * size_of::<[f32; 5]>()) as GLsizeiptr,
+                            data.as_ptr() as *const c_void,
+                            GL_DYNAMIC_DRAW,
+                        );
+                    }
+                    self.inst_vbos.insert(obj.id, (*irev, vbo, data.len()));
                 }
             }
         }
@@ -2471,7 +2517,31 @@ impl Renderer {
                         glDisableVertexAttribArray(4);
                         glVertexAttrib3f(4, 1.0, 1.0, 1.0);
                     }
-                    glDrawElements(GL_TRIANGLES, gpu.index_count, GL_UNSIGNED_INT, ptr::null());
+                    if let Some(&(_, ivbo, icount)) = self.inst_vbos.get(&obj.id) {
+                        if prog.u_instanced >= 0 && icount > 0 {
+                            glUniform1i(prog.u_instanced, 1);
+                            glBindBuffer(GL_ARRAY_BUFFER, ivbo);
+                            glEnableVertexAttribArray(7);
+                            glVertexAttribPointer(7, 4, GL_FLOAT, GL_FALSE, 20, ptr::null());
+                            glVertexAttribDivisor(7, 1);
+                            glEnableVertexAttribArray(8);
+                            glVertexAttribPointer(8, 1, GL_FLOAT, GL_FALSE, 20, 16 as *const c_void);
+                            glVertexAttribDivisor(8, 1);
+                            glDrawElementsInstanced(GL_TRIANGLES, gpu.index_count, GL_UNSIGNED_INT, ptr::null(), icount as GLsizei);
+                            glVertexAttribDivisor(7, 0);
+                            glVertexAttribDivisor(8, 0);
+                            glDisableVertexAttribArray(7);
+                            glDisableVertexAttribArray(8);
+                            glUniform1i(prog.u_instanced, 0);
+                        } else {
+                            glDrawElements(GL_TRIANGLES, gpu.index_count, GL_UNSIGNED_INT, ptr::null());
+                        }
+                    } else {
+                        if prog.u_instanced >= 0 {
+                            glUniform1i(prog.u_instanced, 0);
+                        }
+                        glDrawElements(GL_TRIANGLES, gpu.index_count, GL_UNSIGNED_INT, ptr::null());
+                    }
                 }
 
                 // Shadow Catcher ground plane
@@ -2986,6 +3056,9 @@ impl Drop for Renderer {
             }
         }
         for &(_, vbo) in self.weight_vbos.values() {
+            unsafe { glDeleteBuffers(1, &vbo) };
+        }
+        for &(_, vbo, _) in self.inst_vbos.values() {
             unsafe { glDeleteBuffers(1, &vbo) };
         }
         unsafe {

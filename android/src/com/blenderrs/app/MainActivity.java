@@ -402,7 +402,7 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT
         ));
 
-        // 8. Home / Welcome screen overlay (v2.0.1)
+        // 8. Home / Welcome screen overlay (v2.2.0)
         homeScreenOverlay = buildHomeScreen();
         applyChromeDir(homeScreenOverlay);
         homeScreenOverlay.setVisibility(View.VISIBLE);
@@ -2044,6 +2044,22 @@ public class MainActivity extends Activity {
         rbRow1.addView(ptABtn, rowLp(1f));
         renderBridgeSection.addView(rbRow1);
 
+        LinearLayout expAnimRow = new LinearLayout(this);
+        TextView animGlbBtn = chipButton(Strings.t("Anim GLB", "GLB متحرك"), 0xFF2D5944, Color.WHITE);
+        animGlbBtn.setOnClickListener(v -> shareGeneratedFile("animated_scene.glb", "model/gltf-binary", NativeBridge::exportAnimatedGlb));
+        TextView pngSeqBtn = chipButton(Strings.t("PNG Seq", "تسلسل PNG"), 0xFF3A4468, Color.WHITE);
+        pngSeqBtn.setOnClickListener(v -> shareGeneratedFile("anim_frames.zip", "application/zip", () -> NativeBridge.exportPngSequenceZip(240, 180, 6, 2)));
+        TextView mp4Btn = chipButton(Strings.t("MP4 Video", "فيديو MP4"), 0xFF5E3342, Color.WHITE);
+        mp4Btn.setOnClickListener(v -> exportMp4VideoAsync());
+        expAnimRow.addView(animGlbBtn, rowLp(1f));
+        expAnimRow.addView(pngSeqBtn, rowLp(1f));
+        expAnimRow.addView(mp4Btn, rowLp(1f));
+        renderBridgeSection.addView(expAnimRow);
+
+        TextView gpuInstBtn = fullWidthButton(Strings.t("GPU Instanced Scatter (512× · 1 Draw Call)", "توزيع GPU فوري (512× · دفعة واحدة)"), 0xFF28554A, 0xFFD2FFE8);
+        gpuInstBtn.setOnClickListener(v -> runResultAndSync(() -> NativeBridge.scatterGpuInstanced(512, 10.0f, 19)));
+        renderBridgeSection.addView(gpuInstBtn);
+
         TextView bridgeBtn = fullWidthButton(Strings.sendBridgeBtn(), 0xFF2D4C5A, Color.WHITE);
         bridgeBtn.setOnClickListener(v -> showDesktopBridgeDialog());
         renderBridgeSection.addView(bridgeBtn);
@@ -3150,10 +3166,87 @@ public class MainActivity extends Activity {
                 .setTitle("Blender Desktop Bridge (Wi-Fi LAN)")
                 .setMessage("Run tools/blender_desktop_bridge.py on your PC, then enter IP:port:")
                 .setView(input)
-                .setPositiveButton("Send .glb", (d, w) -> sendBridgeAsync(input.getText().toString().trim(), false))
-                .setNeutralButton("Send .brs", (d, w) -> sendBridgeAsync(input.getText().toString().trim(), true))
+                .setPositiveButton("Cycles PNG", (d, w) -> requestBridgeRenderAsync(input.getText().toString().trim()))
+                .setNeutralButton("Send .glb", (d, w) -> sendBridgeAsync(input.getText().toString().trim(), false))
                 .setNegativeButton(Strings.cancel(), null)
                 .show();
+    }
+
+    private interface BytesSupplier {
+        byte[] get();
+    }
+
+    private void shareGeneratedFile(final String fileName, final String mimeType, final BytesSupplier supplier) {
+        toast("Generating " + fileName + "...");
+        new Thread(() -> {
+            final byte[] data = supplier.get();
+            runOnUiThread(() -> {
+                if (data == null || data.length == 0) {
+                    showErrorDialog("Export", "Generated file was empty: " + fileName);
+                    return;
+                }
+                try {
+                    File dir = new File(getCacheDir(), "shared_exports");
+                    if (!dir.exists()) dir.mkdirs();
+                    File out = new File(dir, fileName);
+                    try (FileOutputStream fos = new FileOutputStream(out)) {
+                        fos.write(data);
+                    }
+                    Uri uri = Uri.parse("content://" + ShareProvider.AUTHORITY + "/" + fileName);
+                    Intent share = new Intent(Intent.ACTION_SEND);
+                    share.setType(mimeType);
+                    share.putExtra(Intent.EXTRA_STREAM, uri);
+                    share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    startActivity(Intent.createChooser(share, "Share " + fileName));
+                } catch (Exception e) {
+                    showErrorDialog("Share", e.getMessage());
+                }
+            });
+        }).start();
+    }
+
+    private void exportMp4VideoAsync() {
+        toast("Encoding MP4 (MediaCodec H.264)...");
+        new Thread(() -> {
+            try {
+                File dir = new File(getCacheDir(), "shared_exports");
+                if (!dir.exists()) dir.mkdirs();
+                File out = new File(dir, "animation.mp4");
+                Mp4Exporter.encodeAnimationToMp4(out, 256, 192, Math.max(12, curAnimFps), 12, 2);
+                runOnUiThread(() -> {
+                    Uri uri = Uri.parse("content://" + ShareProvider.AUTHORITY + "/animation.mp4");
+                    Intent share = new Intent(Intent.ACTION_SEND);
+                    share.setType("video/mp4");
+                    share.putExtra(Intent.EXTRA_STREAM, uri);
+                    share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    startActivity(Intent.createChooser(share, "Share MP4 Animation"));
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> showErrorDialog("MP4 Export", String.valueOf(e.getMessage())));
+            }
+        }).start();
+    }
+
+    private void requestBridgeRenderAsync(final String addr) {
+        toast("Requesting Cycles Render from " + addr + "...");
+        new Thread(() -> {
+            final byte[] png = NativeBridge.bridgeRequestRender(addr);
+            runOnUiThread(() -> {
+                if (png == null || png.length < 24) {
+                    showErrorDialog("Desktop Bridge", "No PNG returned. Run tools/blender_desktop_bridge.py with Blender on PATH.");
+                    return;
+                }
+                android.graphics.Bitmap bmp = android.graphics.BitmapFactory.decodeByteArray(png, 0, png.length);
+                android.widget.ImageView iv = new android.widget.ImageView(this);
+                iv.setAdjustViewBounds(true);
+                iv.setImageBitmap(bmp);
+                new AlertDialog.Builder(this)
+                        .setTitle("Cycles Render (Desktop Bridge)")
+                        .setView(iv)
+                        .setPositiveButton(Strings.close(), null)
+                        .show();
+            });
+        }).start();
     }
 
     private void sendBridgeAsync(final String addr, final boolean asBrs) {
@@ -4385,7 +4478,7 @@ public class MainActivity extends Activity {
         card.addView(title);
 
         TextView sub = new TextView(this);
-        sub.setText(Strings.t("Pure Rust 3D Editor · v2.0.1", "محرر ثلاثي الأبعاد بـ Rust · v2.0.1"));
+        sub.setText(Strings.t("Pure Rust 3D Editor · v2.2.0", "محرر ثلاثي الأبعاد بـ Rust · v2.2.0"));
         sub.setTextColor(COL_MUTED);
         sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         sub.setPadding(0, dp(4), 0, dp(18));

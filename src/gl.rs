@@ -179,6 +179,14 @@ pub mod raw {
 
         pub fn glDrawArrays(mode: GLenum, first: GLint, count: GLsizei);
         pub fn glDrawElements(mode: GLenum, count: GLsizei, type_: GLenum, indices: *const c_void);
+        pub fn glVertexAttribDivisor(index: GLuint, divisor: GLuint);
+        pub fn glDrawElementsInstanced(
+            mode: GLenum,
+            count: GLsizei,
+            type_: GLenum,
+            indices: *const c_void,
+            instancecount: GLsizei,
+        );
     }
 
     #[link(name = "log")]

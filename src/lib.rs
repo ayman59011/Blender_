@@ -14,6 +14,7 @@ pub mod engine_pbr_lights;
 pub mod engine_rig_anim;
 pub mod engine_sim_render;
 pub mod engine_uv_paint;
+pub mod export_v21_v22;
 pub mod format_gltf;
 pub mod format_obj;
 pub mod gl;
@@ -1332,5 +1333,52 @@ mod tests {
         eng.scene.deselect_all();
         eng.finish_gesture_tool(ToolMode::BoxSelect, &[Vec2::new(0.0, 0.0), Vec2::new(1080.0, 1920.0)]);
         assert!(eng.scene.is_selected(obj_id));
+    }
+
+    #[test]
+    fn test_v21_v22_skinned_animated_glb_png_zip_and_gpu_instancing() {
+        use crate::engine::Engine;
+        use crate::export_v21_v22::{export_animated_skinned_glb, export_png_sequence_zip};
+        use crate::math::Vec3;
+
+        let mut eng = Engine::default();
+        let cube_id = eng.scene.objects[0].id;
+
+        // Skin cube to a starter armature
+        eng.add_armature_object().expect("add arm");
+        let arm_id = eng.scene.active_id.unwrap();
+        eng.scene.selected_ids = vec![cube_id, arm_id];
+        eng.scene.active_id = Some(arm_id);
+        eng.parent_auto_weights().expect("auto weights");
+
+        // Keyframe object + bone across frames 1 and 10
+        eng.anim_set_frame(1.0);
+        eng.scene.select_only(cube_id);
+        eng.insert_keyframe(0).expect("key loc 1");
+        eng.anim_set_frame(10.0);
+        eng.scene.find_mut(cube_id).unwrap().transform.position = Vec3::new(3.0, 0.0, 0.0);
+        eng.insert_keyframe(0).expect("key loc 10");
+
+        // 1. Export animated + skinned GLB
+        let glb = export_animated_skinned_glb(&eng);
+        assert_eq!(&glb[0..4], b"glTF", "valid GLB magic");
+        let json_len = u32::from_le_bytes([glb[12], glb[13], glb[14], glb[15]]) as usize;
+        let json = std::str::from_utf8(&glb[20..20 + json_len]).unwrap();
+        assert!(json.contains("\"skins\""), "GLB must include skins");
+        assert!(json.contains("\"JOINTS_0\""), "GLB must include JOINTS_0");
+        assert!(json.contains("\"WEIGHTS_0\""), "GLB must include WEIGHTS_0");
+        assert!(json.contains("\"inverseBindMatrices\""), "GLB must include IBM");
+        assert!(json.contains("\"animations\""), "GLB must include animations");
+
+        // 2. Pure-Rust PNG sequence ZIP
+        let zip = export_png_sequence_zip(&mut eng, 64, 48, 2, 1);
+        assert_eq!(&zip[0..4], &[0x50, 0x4b, 0x03, 0x04], "valid ZIP local header");
+        assert!(zip.len() > 200);
+
+        // 3. True GPU Instanced Scatter data packing (512 instances * 20 bytes)
+        eng.scene.select_only(cube_id);
+        let msg = eng.scatter_gpu_instanced(512, 12.0, 19).expect("gpu scatter");
+        assert!(msg.contains("512"));
+        assert_eq!(eng.sim.gpu_instances[&cube_id].1.len(), 512);
     }
 }

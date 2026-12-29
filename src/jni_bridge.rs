@@ -161,7 +161,7 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_onSurfaceCreated(
         match Renderer::new() {
             Ok(r) => {
                 app.renderer = Some(r);
-                log_info("Rust Renderer v2.0.1 ready");
+                log_info("Rust Renderer v2.2.0 ready");
             }
             Err(e) => {
                 log_error(&format!("Renderer init error: {e}"));
@@ -2353,5 +2353,70 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_resetScene(
         app.engine = Engine::default();
         app.engine.resize(w, h);
     });
+}
+
+// =========================================================================
+// v2.1.0 & v2.2.0: glTF Skins + Animated GLB, PNG Seq ZIP, GPU Instancing, 2-way Bridge
+// =========================================================================
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_exportAnimatedGlb(
+    env: JNIEnv,
+    _cls: JClass,
+) -> JByteArray {
+    let bytes = with_app(Vec::new(), |app| {
+        crate::export_v21_v22::export_animated_skinned_glb(&app.engine)
+    });
+    unsafe { new_jbyte_array(env, &bytes) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_exportPngSequenceZip(
+    env: JNIEnv,
+    _cls: JClass,
+    width: JInt,
+    height: JInt,
+    frames: JInt,
+    samples: JInt,
+) -> JByteArray {
+    let bytes = with_app(Vec::new(), |app| {
+        crate::export_v21_v22::export_png_sequence_zip(
+            &mut app.engine,
+            width.max(64) as u32,
+            height.max(64) as u32,
+            frames.max(1) as u32,
+            samples.max(1) as u32,
+        )
+    });
+    unsafe { new_jbyte_array(env, &bytes) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_scatterGpuInstanced(
+    env: JNIEnv,
+    _cls: JClass,
+    count: JInt,
+    radius: JFloat,
+    seed: JInt,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let r = app.engine.scatter_gpu_instanced(count, radius, seed);
+        result_to_msg(&mut app.engine, r)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_bridgeRequestRender(
+    env: JNIEnv,
+    _cls: JClass,
+    hostPort: JString,
+) -> JByteArray {
+    let hp = unsafe { get_string(env, hostPort) };
+    let bytes = with_app(Vec::new(), |app| {
+        let glb = crate::export_v21_v22::export_animated_skinned_glb(&app.engine);
+        crate::export_v21_v22::bridge_request_render(&hp, "scene.glb", &glb).unwrap_or_default()
+    });
+    unsafe { new_jbyte_array(env, &bytes) }
 }
 

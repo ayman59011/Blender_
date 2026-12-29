@@ -108,6 +108,32 @@ impl Engine {
         Ok(self.status_message.clone())
     }
 
+    /// True GPU Instanced Scatter: stores compact `[x, y, z, yaw, scale]` rows (20 bytes/instance)
+    /// rendered in ONE `glDrawElementsInstanced` draw call (up to 4,096 instances!).
+    pub fn scatter_gpu_instanced(&mut self, count: i32, radius: f32, seed: i32) -> Result<String, String> {
+        let src_id = self.scene.active_id.ok_or("Select a mesh for GPU Instancing")?;
+        let instances = scatter_instances(
+            count.clamp(16, 4096) as usize,
+            radius.clamp(2.0, 24.0),
+            seed.max(1) as u32,
+            0.35,
+            0.95,
+            0.25,
+            0.0,
+        );
+        let packed: Vec<[f32; 5]> = instances
+            .iter()
+            .map(|i| [i.pos.x, i.pos.y, i.pos.z, i.yaw, i.scale])
+            .collect();
+        let rev = self.sim.gpu_instances.get(&src_id).map(|(r, _)| r + 1).unwrap_or(1);
+        let n = packed.len();
+        self.sim.gpu_instances.insert(src_id, (rev, packed));
+        self.status_message = format!("GPU Instanced: {n} copies (1 draw call)");
+        self.bump_overlay();
+        self.mark_dirty();
+        Ok(self.status_message.clone())
+    }
+
     // ------------------------------------------------------------------
     // Phase 14: Rigid Body Lite + Bake to Keyframes
     // ------------------------------------------------------------------

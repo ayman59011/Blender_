@@ -209,6 +209,12 @@ public final class NativeBridge {
     public static native String spawnAssetPreset(int index);
     public static native void resetScene();
 
+    // v2.1.0 & v2.2.0: glTF Skins + Animated GLB, PNG Seq ZIP, GPU Instancing, 2-way Bridge
+    public static native byte[] exportAnimatedGlb();
+    public static native byte[] exportPngSequenceZip(int width, int height, int frames, int samples);
+    public static native String scatterGpuInstanced(int count, float radius, int seed);
+    public static native byte[] bridgeRequestRender(String hostPort);
+
     public static native void undo();
     public static native void redo();
     public static native void onTrimMemory(int level);

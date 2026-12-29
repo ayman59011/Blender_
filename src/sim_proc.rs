@@ -457,6 +457,8 @@ pub struct SimState {
     pub rigid_bodies: BTreeMap<u32, RigidBody>,
     pub cloths: BTreeMap<u32, ClothSim>,
     pub scatter_batches: Vec<ScatterBatch>,
+    /// True GPU Instancing buffers keyed by object id: `(revision, [[x, y, z, yaw, scale], ...])`
+    pub gpu_instances: BTreeMap<u32, (u64, Vec<[f32; 5]>)>,
     pub terrain_ids: Vec<u32>,
     pub terrain_brush_raise: bool,
     pub geo_nodes: GeoNodeChain,
