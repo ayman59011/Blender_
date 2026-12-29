@@ -229,6 +229,9 @@ public final class NativeBridge {
     // v3.1.0 & v3.2.0: glTF Rigged & Animated GLB Import
     public static native String importRiggedGlb(byte[] data);
 
+    // v3.5.0: Vulkan GPU vs CPU Compute Benchmark
+    public static native String runComputeBenchmark();
+
     public static native void undo();
     public static native void redo();
     public static native void onTrimMemory(int level);

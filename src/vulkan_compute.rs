@@ -345,10 +345,8 @@ mod gpu {
         }
 
         fn free_ssbo(&self, b: &VkBuf) {
-            unsafe {
-                (self.free_mem)(self.dev, b.mem, ptr::null());
-                (self.destroy_buf)(self.dev, b.buf, ptr::null());
-            }
+            (self.free_mem)(self.dev, b.mem, ptr::null());
+            (self.destroy_buf)(self.dev, b.buf, ptr::null());
         }
 
         fn upload<T: Copy>(&self, b: &VkBuf, data: &[T]) {
@@ -376,7 +374,6 @@ mod gpu {
         }
 
         fn dispatch_once(&self, spv: &[u8], bufs: &[&VkBuf], push: &[u8], groups_x: u32) -> Result<(), String> {
-            unsafe {
                 let words: Vec<u32> = spv.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
                 let mut sm = 0u64;
                 let sm_rc = (self.create_sm)(self.dev, &VkShaderCI { s_type: VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, p_next: ptr::null(), flags: 0, code_size: words.len() * 4, code: words.as_ptr() }, ptr::null(), &mut sm);
@@ -441,7 +438,6 @@ mod gpu {
                 (self.destroy_dsl)(self.dev, dsl, ptr::null());
                 (self.destroy_sm)(self.dev, sm, ptr::null());
                 Ok(())
-            }
         }
     }
 

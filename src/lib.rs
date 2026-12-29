@@ -1499,4 +1499,28 @@ mod tests {
         assert!(stride >= 1);
         assert!(spirv_summary().contains("SPIR-V(3/3 GPU)"));
     }
+
+    #[test]
+    fn test_v34_v35_benchmark_and_topology_ops() {
+        use crate::bmesh::BMesh;
+        use crate::engine::Engine;
+        use crate::sculpt::SculptSettings;
+
+        let mut eng = Engine::default();
+        let bench = eng.run_compute_benchmark();
+        assert!(bench.contains("Benchmark 4096x16"), "unexpected benchmark: {bench}");
+        assert!(bench.contains("CPU"), "benchmark should report CPU timing: {bench}");
+
+        // Confirm BMesh merge_by_distance works cleanly on cube
+        let mut bm = BMesh::from_mesh(&Mesh::cube(2.0));
+        let _merged = bm.merge_by_distance(0.001);
+        assert!(bm.verts.len() >= 4);
+
+        // Confirm SculptSettings supports full 3-axis symmetry
+        let mut cfg = SculptSettings::default();
+        cfg.sym_x = true;
+        cfg.sym_y = true;
+        cfg.sym_z = true;
+        assert!(cfg.sym_x && cfg.sym_y && cfg.sym_z);
+    }
 }

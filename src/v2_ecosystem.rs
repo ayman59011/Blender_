@@ -574,4 +574,42 @@ impl Engine {
         self.status_message = msg.clone();
         Ok(msg)
     }
+
+    /// v3.5.0: Runs a side-by-side PhysicsBurst benchmark comparing multi-core Rust CPU
+    /// against embedded SPIR-V Vulkan Compute (when available on device).
+    pub fn run_compute_benchmark(&mut self) -> String {
+        let count = 4096usize;
+        let steps = 16usize;
+        let (cpu_rep, cpu_avg) =
+            crate::compute_kernels::compute_physics_burst(count, steps, self.sim.gravity);
+        let cpu_ms = cpu_rep.dispatch_us as f32 / 1000.0;
+        if self.vulkan_caps.available && self.vulkan_caps.compute_queue_family.is_some() {
+            match crate::vulkan_compute::dispatch_physics_spirv(count, steps, self.sim.gravity) {
+                Ok((gpu_avg, gpu_us)) => {
+                    let gpu_ms = (gpu_us as f32 / 1000.0).max(0.01);
+                    let ratio = cpu_ms / gpu_ms;
+                    let msg = format!(
+                        "Benchmark {count}x{steps}\nDevice: {}\nCPU ({}T): {cpu_ms:.2} ms (avgY={cpu_avg:.2})\nVulkan SPIR-V: {gpu_ms:.2} ms (avgY={gpu_avg:.2})\nRatio (CPU/GPU): {ratio:.2}x",
+                        self.vulkan_caps.device_name, cpu_rep.threads
+                    );
+                    self.status_message = format!("Bench: CPU {cpu_ms:.2}ms | VK {gpu_ms:.2}ms ({ratio:.2}x)");
+                    return msg;
+                }
+                Err(e) => {
+                    let msg = format!(
+                        "Benchmark {count}x{steps}\nCPU ({}T): {cpu_ms:.2} ms (avgY={cpu_avg:.2})\nVulkan SPIR-V fallback: {e}",
+                        cpu_rep.threads
+                    );
+                    self.status_message = format!("Bench: CPU {cpu_ms:.2}ms (VK fallback)");
+                    return msg;
+                }
+            }
+        }
+        let msg = format!(
+            "Benchmark {count}x{steps}\nCPU ({}T): {cpu_ms:.2} ms (avgY={cpu_avg:.2})\nVulkan Compute: not active on this host/device",
+            cpu_rep.threads
+        );
+        self.status_message = format!("Bench: CPU {cpu_ms:.2}ms");
+        msg
+    }
 }

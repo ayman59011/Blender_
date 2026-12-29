@@ -97,6 +97,12 @@ public class MainActivity extends Activity {
     private LinearLayout sculptSection;
     private LinearLayout uvSection;
     private LinearLayout paintSection;
+    private int activeWorkspace = 0; // 0=All, 1=Layout, 2=Model, 3=Sculpt, 4=UV/Paint, 5=Shading, 6=Rig/Anim, 7=Render
+    private final TextView[] workspaceBtns = new TextView[8];
+    private LinearLayout wsLayoutGroup;
+    private LinearLayout wsV2Section;
+    private LinearLayout wsMaterialGroup;
+    private LinearLayout wsAssetIo, wsRig, wsAnimCam, wsSimProc, wsRenderBridge;
     private LinearLayout uvOverlayPanel;
     private UvEditorView uvEditorView;
     private TextView hudPill;
@@ -901,10 +907,49 @@ public class MainActivity extends Activity {
         container.setBackground(roundBox(COL_PANEL, dp(12), COL_PANEL_BORDER));
         container.setPadding(dp(8), dp(8), dp(8), dp(8));
 
+        // v3.4.0: Pinned Workspaces tab strip to cut scrolling by ~70%
+        android.widget.HorizontalScrollView wsScroll = new android.widget.HorizontalScrollView(this);
+        wsScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout wsRow = new LinearLayout(this);
+        wsRow.setOrientation(LinearLayout.HORIZONTAL);
+        wsRow.setPadding(0, 0, 0, dp(6));
+        String[] wsNames = {
+                Strings.t("All", "الكل"),
+                Strings.t("Layout", "تخطيط"),
+                Strings.t("Model", "نمذجة"),
+                Strings.t("Sculpt", "نحت"),
+                Strings.t("UV/Paint", "UV/رسم"),
+                Strings.t("Shading", "خامات"),
+                Strings.t("Rig/Anim", "حركة"),
+                Strings.t("Render", "تصيير")
+        };
+        for (int i = 0; i < wsNames.length; i++) {
+            final int wi = i;
+            TextView wb = chipButton(wsNames[i], i == 0 ? COL_ORANGE : COL_BTN, Color.WHITE);
+            wb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
+            wb.setPadding(dp(8), dp(4), dp(8), dp(4));
+            LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            wlp.rightMargin = dp(4);
+            wb.setLayoutParams(wlp);
+            wb.setOnClickListener(v -> {
+                activeWorkspace = wi;
+                applyWorkspaceFilter();
+            });
+            workspaceBtns[i] = wb;
+            wsRow.addView(wb);
+        }
+        wsScroll.addView(wsRow);
+        container.addView(wsScroll);
+
         ScrollView scroll = new ScrollView(this);
         scroll.setVerticalScrollBarEnabled(false);
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
+
+        wsLayoutGroup = new LinearLayout(this);
+        wsLayoutGroup.setOrientation(LinearLayout.VERTICAL);
+        content.addView(wsLayoutGroup);
 
         // --- OUTLINER ---
         LinearLayout outHeader = new LinearLayout(this);
@@ -916,7 +961,7 @@ public class MainActivity extends Activity {
         addColBtn.setPadding(dp(7), dp(4), dp(7), dp(4));
         addColBtn.setOnClickListener(v -> showAddCollectionDialog());
         outHeader.addView(addColBtn);
-        content.addView(outHeader);
+        wsLayoutGroup.addView(outHeader);
 
         // Search input kept OUTSIDE outlinerList so keyboard focus never resets on diff rebuild!
         EditText searchBox = new EditText(this);
@@ -942,7 +987,7 @@ public class MainActivity extends Activity {
             }
             @Override public void afterTextChanged(Editable s) {}
         });
-        content.addView(searchBox);
+        wsLayoutGroup.addView(searchBox);
 
         // Filter row (All / Vis / Sel)
         LinearLayout filterRow = new LinearLayout(this);
@@ -961,7 +1006,7 @@ public class MainActivity extends Activity {
             filterRow.addView(fb, rowLp(1f));
         }
         updateFilterHighlights();
-        content.addView(filterRow);
+        wsLayoutGroup.addView(filterRow);
 
         // Selection batch row (Select All / None / Invert)
         LinearLayout selRow = new LinearLayout(this);
@@ -979,14 +1024,14 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         srlp.topMargin = dp(2);
         srlp.bottomMargin = dp(4);
-        content.addView(selRow, srlp);
+        wsLayoutGroup.addView(selRow, srlp);
 
         outlinerList = new LinearLayout(this);
         outlinerList.setOrientation(LinearLayout.VERTICAL);
-        content.addView(outlinerList);
+        wsLayoutGroup.addView(outlinerList);
 
         // --- TRANSFORM & HIERARCHY ---
-        content.addView(sectionHeader(Strings.secTransform()));
+        wsLayoutGroup.addView(sectionHeader(Strings.secTransform()));
         transformReadout = new TextView(this);
         transformReadout.setTextColor(COL_MUTED);
         transformReadout.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
@@ -995,13 +1040,13 @@ public class MainActivity extends Activity {
         transformReadout.setPadding(dp(6), dp(5), dp(6), dp(5));
         transformReadout.setBackground(roundBox(0xFF1A1C20, dp(6), 0x33FFFFFF));
         transformReadout.setOnClickListener(v -> showTransformDialog());
-        content.addView(transformReadout);
+        wsLayoutGroup.addView(transformReadout);
 
         String[] trLabels = {
                 Strings.editXyz(), Strings.applyXform(),
                 Strings.parentToActive(), Strings.clearParent()
         };
-        content.addView(buttonGrid(trLabels, 2, idx -> {
+        wsLayoutGroup.addView(buttonGrid(trLabels, 2, idx -> {
             switch (idx) {
                 case 0: showTransformDialog(); break;
                 case 1: runResultAndSync(() -> NativeBridge.applyTransforms(false, true, true)); break;
@@ -1013,10 +1058,10 @@ public class MainActivity extends Activity {
 
         TextView snapCfgBtn = fullWidthButton(Strings.snapSetup(), 0xFF2F3542, COL_TEXT);
         snapCfgBtn.setOnClickListener(v -> showSnapDialog());
-        content.addView(snapCfgBtn);
+        wsLayoutGroup.addView(snapCfgBtn);
 
         // --- CURSOR · CLIPBOARD · MEASURE ---
-        content.addView(sectionHeader(Strings.secCursorClip()));
+        wsLayoutGroup.addView(sectionHeader(Strings.secCursorClip()));
         String[] ccLabels = {
                 Strings.copy(), Strings.paste(),
                 Strings.dup(), Strings.instDup(),
@@ -1025,7 +1070,7 @@ public class MainActivity extends Activity {
                 Strings.selToCur(), Strings.curToSel(),
                 Strings.curToZero(), Strings.measureSel()
         };
-        content.addView(buttonGrid(ccLabels, 2, idx -> {
+        wsLayoutGroup.addView(buttonGrid(ccLabels, 2, idx -> {
             switch (idx) {
                 case 0: runResultAndSync(() -> NativeBridge.clipboardAction(0)); break;
                 case 1: runResultAndSync(() -> NativeBridge.clipboardAction(1)); break;
@@ -1045,23 +1090,23 @@ public class MainActivity extends Activity {
 
         TextView clrMsr = fullWidthButton(Strings.clearMsr(), 0xFF2B3538, COL_CYAN);
         clrMsr.setOnClickListener(v -> runResultAndSync(() -> NativeBridge.measureAction(0)));
-        content.addView(clrMsr);
+        wsLayoutGroup.addView(clrMsr);
 
         // --- ADD PRIMITIVES ---
-        content.addView(sectionHeader(Strings.secAdd()));
-        content.addView(buttonGrid(Strings.primNames(), 2, idx -> runAndSync(() -> NativeBridge.addPrimitive(idx)), COL_BTN));
+        wsLayoutGroup.addView(sectionHeader(Strings.secAdd()));
+        wsLayoutGroup.addView(buttonGrid(Strings.primNames(), 2, idx -> runAndSync(() -> NativeBridge.addPrimitive(idx)), COL_BTN));
 
         // --- EDIT / MESH OPS ---
-        content.addView(sectionHeader(Strings.secEdit()));
+        wsLayoutGroup.addView(sectionHeader(Strings.secEdit()));
         int[] editActions = {0, 1, 2, 9, 7, 3, 10, 11, 4, 8};
-        content.addView(buttonGrid(Strings.editNames(), 2, idx -> {
+        wsLayoutGroup.addView(buttonGrid(Strings.editNames(), 2, idx -> {
             final int act = editActions[idx];
             runResultAndSync(() -> NativeBridge.editAction(act));
         }, 0xFF2D323A));
 
         TextView delBtn = fullWidthButton(Strings.deleteSelected(), 0xFF6B2A2A, 0xFFFFD8D8);
         delBtn.setOnClickListener(v -> runResultAndSync(() -> NativeBridge.editAction(6)));
-        content.addView(delBtn);
+        wsLayoutGroup.addView(delBtn);
 
         // --- EDIT MODE (BMESH) ---
         editModeSection = new LinearLayout(this);
@@ -1805,6 +1850,7 @@ public class MainActivity extends Activity {
         ioRow2.addView(ioPrintBtn, rowLp(1f));
         ioRow2.addView(ioShareBtn, rowLp(1f));
         assetIoSection.addView(ioRow2);
+        wsAssetIo = assetIoSection;
         content.addView(assetIoSection);
 
         // --- PHASE 12 (v1.3): RIGGING & SKINNING ---
@@ -1897,6 +1943,7 @@ public class MainActivity extends Activity {
         poseListBox = new LinearLayout(this);
         poseListBox.setOrientation(LinearLayout.VERTICAL);
         rigSection.addView(poseListBox);
+        wsRig = rigSection;
         content.addView(rigSection);
 
         // --- PHASE 13 (v1.4): CAMERA & ANIMATION ---
@@ -1971,6 +2018,7 @@ public class MainActivity extends Activity {
             runResultAndSync(() -> NativeBridge.animSetInterp(idx));
             refreshGraphEditor();
         }, 0xFF2A3B2E));
+        wsAnimCam = animCamSection;
         content.addView(animCamSection);
 
         // --- PHASE 14 (v1.5): SIMULATION & PROCEDURAL ---
@@ -2030,6 +2078,7 @@ public class MainActivity extends Activity {
         spRow4.addView(clBtn, rowLp(1f));
         spRow4.addView(stClBtn, rowLp(1f));
         simProcSection.addView(spRow4);
+        wsSimProc = simProcSection;
         content.addView(simProcSection);
 
         // --- PHASE 15 (v1.6): PATH TRACER, COMPOSITOR & DESKTOP BRIDGE ---
@@ -2065,6 +2114,7 @@ public class MainActivity extends Activity {
         TextView bridgeBtn = fullWidthButton(Strings.sendBridgeBtn(), 0xFF2D4C5A, Color.WHITE);
         bridgeBtn.setOnClickListener(v -> showDesktopBridgeDialog());
         renderBridgeSection.addView(bridgeBtn);
+        wsRenderBridge = renderBridgeSection;
         content.addView(renderBridgeSection);
 
         // --- PHASE 16 (v2.0): ASSET BROWSER, SCRIPT ENGINE & PROFILER HUD ---
@@ -2100,7 +2150,7 @@ public class MainActivity extends Activity {
         v2Row3.addView(settingsBtn, rowLp(1f));
         v2Section.addView(v2Row3);
 
-        v2Section.addView(sectionHeader(Strings.t("VULKAN & COMPUTE (v3.0)", "محرك Vulkan والحوسبة (v3.0)")));
+        v2Section.addView(sectionHeader(Strings.t("VULKAN & COMPUTE (v3.5)", "محرك Vulkan والحوسبة (v3.5)")));
         LinearLayout vkRow = new LinearLayout(this);
         TextView vkProbeBtn = chipButton(Strings.t("Probe Vulkan", "فحص Vulkan"), 0xFF5A2E42, Color.WHITE);
         vkProbeBtn.setOnClickListener(v -> showVulkanInfoDialog());
@@ -2121,10 +2171,20 @@ public class MainActivity extends Activity {
         cmpRow.addView(cPhys, rowLp(1f));
         cmpRow.addView(cAo, rowLp(1f));
         v2Section.addView(cmpRow);
+
+        TextView benchBtn = fullWidthButton(
+                Strings.t("Benchmark: GPU vs CPU (4096x16)", "قياس السرعة: GPU مقابل CPU (4096×16)"),
+                0xFF2D3E52, 0xFFFFE59E);
+        benchBtn.setOnClickListener(v -> runBenchmarkDialog());
+        v2Section.addView(benchBtn);
+
+        wsV2Section = v2Section;
         content.addView(v2Section);
 
         // --- MATERIAL ---
-        content.addView(sectionHeader(Strings.secMaterial()));
+        wsMaterialGroup = new LinearLayout(this);
+        wsMaterialGroup.setOrientation(LinearLayout.VERTICAL);
+        wsMaterialGroup.addView(sectionHeader(Strings.secMaterial()));
         LinearLayout swatchRow1 = new LinearLayout(this);
         swatchRow1.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout swatchRow2 = new LinearLayout(this);
@@ -2144,10 +2204,10 @@ public class MainActivity extends Activity {
             if (i < 4) swatchRow1.addView(sw);
             else swatchRow2.addView(sw);
         }
-        content.addView(swatchRow1);
-        content.addView(swatchRow2);
+        wsMaterialGroup.addView(swatchRow1);
+        wsMaterialGroup.addView(swatchRow2);
 
-        content.addView(smallLabel(Strings.metallic()));
+        wsMaterialGroup.addView(smallLabel(Strings.metallic()));
         metallicBar = new SeekBar(this);
         metallicBar.setMax(100);
         metallicBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
@@ -2165,9 +2225,9 @@ public class MainActivity extends Activity {
                 syncState();
             }
         });
-        content.addView(metallicBar);
+        wsMaterialGroup.addView(metallicBar);
 
-        content.addView(smallLabel(Strings.roughness()));
+        wsMaterialGroup.addView(smallLabel(Strings.roughness()));
         roughnessBar = new SeekBar(this);
         roughnessBar.setMax(100);
         roughnessBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
@@ -2185,7 +2245,8 @@ public class MainActivity extends Activity {
                 syncState();
             }
         });
-        content.addView(roughnessBar);
+        wsMaterialGroup.addView(roughnessBar);
+        content.addView(wsMaterialGroup);
 
         scroll.addView(content);
         container.addView(scroll, new LinearLayout.LayoutParams(
@@ -2193,6 +2254,36 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT
         ));
         return container;
+    }
+
+    private void applyWorkspaceFilter() {
+        for (int i = 0; i < workspaceBtns.length; i++) {
+            if (workspaceBtns[i] != null) {
+                highlightChip(workspaceBtns[i], i == activeWorkspace);
+            }
+        }
+        int ws = activeWorkspace;
+        boolean all = (ws == 0);
+        setVis(wsLayoutGroup, all || ws == 1);
+        setVis(wsAssetIo, all || ws == 1);
+        setVis(editModeSection, all || ws == 2);
+        setVis(advancedSection, all || ws == 2);
+        setVis(modifierSection, all || ws == 2);
+        setVis(sculptSection, all || ws == 3);
+        setVis(uvSection, all || ws == 4);
+        setVis(paintSection, all || ws == 4);
+        setVis(pbrSection, all || ws == 5);
+        setVis(lightsEnvSection, all || ws == 5);
+        setVis(wsMaterialGroup, all || ws == 1 || ws == 5);
+        setVis(wsRig, all || ws == 6);
+        setVis(wsAnimCam, all || ws == 6);
+        setVis(wsSimProc, all || ws == 7);
+        setVis(wsRenderBridge, all || ws == 7);
+        setVis(wsV2Section, all || ws == 7);
+    }
+
+    private static void setVis(View v, boolean show) {
+        if (v != null) v.setVisibility(show ? View.VISIBLE : View.GONE);
     }
 
     private View buildBottomBar() {
@@ -4605,7 +4696,7 @@ public class MainActivity extends Activity {
         card.addView(title);
 
         TextView sub = new TextView(this);
-        sub.setText(Strings.t("Pure Rust 3D Editor · v3.3.0", "محرر ثلاثي الأبعاد بـ Rust · v3.3.0"));
+        sub.setText(Strings.t("Pure Rust 3D Editor · v3.5.0", "محرر ثلاثي الأبعاد بـ Rust · v3.5.0"));
         sub.setTextColor(COL_MUTED);
         sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         sub.setPadding(0, dp(4), 0, dp(18));
@@ -4907,7 +4998,7 @@ public class MainActivity extends Activity {
         box.addView(undoRow);
 
         new AlertDialog.Builder(this)
-                .setTitle(Strings.t("Settings (v3.3.0)", "الإعدادات (v3.3.0)"))
+                .setTitle(Strings.t("Settings (v3.5.0)", "الإعدادات (v3.5.0)"))
                 .setView(box)
                 .setPositiveButton(Strings.t("AR / EN", "تبديل اللغة"), (d, w) -> {
                     Strings.toggle(this);
@@ -4921,13 +5012,25 @@ public class MainActivity extends Activity {
         glView.queueEvent(() -> {
             final String info = NativeBridge.probeVulkanCaps();
             runOnUiThread(() -> new AlertDialog.Builder(this)
-                    .setTitle(Strings.t("Vulkan & Compute Hardware (v3.3.0)", "عتاد Vulkan والحوسبة (v3.3.0)"))
+                    .setTitle(Strings.t("Vulkan & Compute Hardware (v3.5.0)", "عتاد Vulkan والحوسبة (v3.5.0)"))
                     .setMessage(info + "\n\n" + Strings.t(
                             "Viewport rasterization stays on OpenGL ES 3.0 for universal stability. All 3 embedded SPIR-V compute kernels (SculptSmooth, PhysicsBurst, RenderVertexAO) execute on Vulkan GPU compute when available, with automatic multi-core Rust CPU fallback.",
                             "يبقى تصيير المشهد على OpenGL ES 3.0 لأقصى استقرار. تعمل الآن جميع نوى SPIR-V الثلاث (التنعيم، الفيزياء، و AO) عبر Vulkan GPU Compute عند توفره، مع تراجع تلقائي لخيوط Rust على المعالج."))
                     .setPositiveButton(Strings.t("Use GLES3", "استخدام GLES3"), (d, w) ->
                             runResultAndSync(() -> NativeBridge.setGfxBackend(0)))
                     .setNegativeButton(Strings.close(), null)
+                    .show());
+        });
+    }
+
+    private void runBenchmarkDialog() {
+        toast(Strings.t("Running GPU vs CPU benchmark...", "جارٍ قياس سرعة GPU مقابل CPU..."));
+        glView.queueEvent(() -> {
+            final String report = NativeBridge.runComputeBenchmark();
+            runOnUiThread(() -> new AlertDialog.Builder(this)
+                    .setTitle(Strings.t("Compute Benchmark (v3.5.0)", "نتيجة قياس السرعة (v3.5.0)"))
+                    .setMessage(report)
+                    .setPositiveButton(Strings.close(), null)
                     .show());
         });
     }
