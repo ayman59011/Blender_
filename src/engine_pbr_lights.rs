@@ -418,4 +418,47 @@ impl Engine {
         self.mark_dirty();
         Ok(msg)
     }
+
+    /// v5.7.0: Applies unified Color Management (`0=Standard`, `1=Filmic`, `2=AgX`, `3=ACES`)
+    /// to both live viewport post-process and CPU Path Tracer compositor.
+    pub fn set_color_management(&mut self, mode: i32) -> Result<String, String> {
+        let name = match mode {
+            0 => {
+                self.env.pp.tone_map = ToneMapMode::None;
+                self.env.pp.exposure = 1.0;
+                self.compositor.exposure = 1.0;
+                self.compositor.contrast = 1.0;
+                self.compositor.saturation = 1.0;
+                "Standard"
+            }
+            1 => {
+                self.env.pp.tone_map = ToneMapMode::Aces;
+                self.env.pp.exposure = 1.08;
+                self.compositor.exposure = 1.06;
+                self.compositor.contrast = 1.12;
+                self.compositor.saturation = 1.05;
+                "Filmic"
+            }
+            2 => {
+                self.env.pp.tone_map = ToneMapMode::AgxLite;
+                self.env.pp.exposure = 1.14;
+                self.compositor.exposure = 1.12;
+                self.compositor.contrast = 1.08;
+                self.compositor.saturation = 0.96;
+                "AgX"
+            }
+            _ => {
+                self.env.pp.tone_map = ToneMapMode::Aces;
+                self.env.pp.exposure = 1.18;
+                self.compositor.exposure = 1.16;
+                self.compositor.contrast = 1.16;
+                self.compositor.saturation = 1.12;
+                "ACES"
+            }
+        };
+        let msg = format!("Color Management: {name}");
+        self.status_message = msg.clone();
+        self.mark_dirty();
+        Ok(msg)
+    }
 }

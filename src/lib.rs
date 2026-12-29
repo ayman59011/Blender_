@@ -1736,4 +1736,22 @@ mod tests {
         assert!(pack.len() > 200);
         assert_eq!(&pack[0..4], &[0x50, 0x4b, 0x03, 0x04], "valid ZIP header");
     }
+
+    #[test]
+    fn test_v56_v57_fluid_water_and_color_management() {
+        use crate::engine::Engine;
+
+        let mut eng = Engine::default();
+        // 1. v5.6 Fluid Water surface & ripple simulation
+        let fl = eng.add_fluid_surface().expect("add fluid");
+        assert!(fl.contains("Fluid Water"), "{fl}");
+        let st = eng.step_fluid_ripples(0.25).expect("step fluid");
+        assert!(st.contains("Fluid ripple"), "{st}");
+
+        // 2. v5.7 Color Management presets (Standard, Filmic, AgX, ACES)
+        for mode in 0..=3 {
+            let cm = eng.set_color_management(mode).expect("color mgmt");
+            assert!(cm.contains("Color Management:"), "{cm}");
+        }
+    }
 }

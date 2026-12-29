@@ -161,7 +161,7 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_onSurfaceCreated(
         match Renderer::new() {
             Ok(r) => {
                 app.renderer = Some(r);
-                log_info("Rust Renderer v5.5.0 ready");
+                log_info("Rust Renderer v5.7.0 ready");
             }
             Err(e) => {
                 log_error(&format!("Renderer init error: {e}"));
@@ -2838,4 +2838,42 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_exportBpackZip(
         crate::export_v21_v22::export_bpack_zip(&app.engine)
     });
     unsafe { new_jbyte_array(env, &bytes) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_addFluidSurface(
+    env: JNIEnv,
+    _cls: JClass,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let r = app.engine.add_fluid_surface();
+        result_to_msg(&mut app.engine, r)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_stepFluidRipples(
+    env: JNIEnv,
+    _cls: JClass,
+    dt: JFloat,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let r = app.engine.step_fluid_ripples(dt);
+        result_to_msg(&mut app.engine, r)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_setColorManagement(
+    env: JNIEnv,
+    _cls: JClass,
+    mode: JInt,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let r = app.engine.set_color_management(mode);
+        result_to_msg(&mut app.engine, r)
+    });
+    unsafe { new_jstring(env, &msg) }
 }

@@ -489,6 +489,8 @@ pub struct SimState {
     pub gpu_instances: BTreeMap<u32, (u64, Vec<[f32; 5]>)>,
     pub terrain_ids: Vec<u32>,
     pub terrain_brush_raise: bool,
+    pub fluid_ids: Vec<u32>,
+    pub fluid_time: f32,
     pub geo_nodes: GeoNodeChain,
     pub gravity: f32,
     pub sim_time: f32,

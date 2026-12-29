@@ -296,6 +296,61 @@ impl Engine {
         Ok(label.to_string())
     }
 
+    /// v5.6.0: Adds a subdivided water/fluid wave surface at the 3D cursor.
+    pub fn add_fluid_surface(&mut self) -> Result<String, String> {
+        let mut mesh = crate::mesh::Mesh::plane(8.0, 20);
+        mesh.compute_smooth_normals();
+        mesh.rebuild_wire_indices();
+        mesh.compute_outline_normals();
+        self.scene.push_undo();
+        let id = self.scene.add_object_no_undo("FluidWater", mesh);
+        if let Some(o) = self.scene.find_mut(id) {
+            o.transform.position = self.cursor_pos + Vec3::new(0.0, 0.25, 0.0);
+            o.material.base_color = [0.14, 0.56, 0.88];
+            o.material.roughness = 0.08;
+            o.material.metallic = 0.15;
+            o.material.alpha = 0.82;
+            o.material.alpha_mode = crate::pbr::AlphaMode::Blend;
+        }
+        self.sim.fluid_ids.push(id);
+        self.scene.select_only(id);
+        self.status_message = "Added Fluid Water surface (20x20)".to_string();
+        self.bump_overlay();
+        self.mark_dirty();
+        Ok(self.status_message.clone())
+    }
+
+    /// v5.6.0: Advances multi-wave ripple simulation across all fluid surfaces.
+    pub fn step_fluid_ripples(&mut self, dt: f32) -> Result<String, String> {
+        if self.sim.fluid_ids.is_empty() {
+            return Err("Add a Fluid Water surface first".to_string());
+        }
+        self.sim.fluid_time += dt.clamp(0.01, 0.5);
+        let t = self.sim.fluid_time;
+        let ids = self.sim.fluid_ids.clone();
+        let mut updated = 0usize;
+        for id in ids {
+            if let Some(o) = self.scene.find_mut(id) {
+                let m = o.mesh_mut();
+                for v in &mut m.vertices {
+                    let (x, z) = (v.pos[0], v.pos[2]);
+                    let r = (x * x + z * z).sqrt();
+                    let w1 = (r * 2.2 - t * 4.5).sin() * 0.14 * (1.0 / (1.0 + r * 0.18));
+                    let w2 = (x * 1.4 + t * 2.8).sin() * 0.05;
+                    let w3 = (z * 1.8 - t * 3.1).cos() * 0.04;
+                    v.pos[1] = w1 + w2 + w3;
+                }
+                m.compute_smooth_normals();
+                m.bump_revision();
+                updated += 1;
+            }
+        }
+        let msg = format!("Fluid ripple stepped ({updated} surface(s), t={t:.2}s)");
+        self.status_message = msg.clone();
+        self.mark_dirty();
+        Ok(msg)
+    }
+
     pub fn step_rigid_bodies(&mut self, dt: f32) -> usize {
         let dt = dt.clamp(0.005, 0.05);
         let g = self.sim.gravity;

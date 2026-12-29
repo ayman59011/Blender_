@@ -276,6 +276,11 @@ public final class NativeBridge {
     public static native String exportUsda();
     public static native byte[] exportBpackZip();
 
+    // v5.6.0 & v5.7.0: Fluid Water Waves & Color Management Presets
+    public static native String addFluidSurface();
+    public static native String stepFluidRipples(float dt);
+    public static native String setColorManagement(int mode);
+
     public static native void undo();
     public static native void redo();
     public static native void onTrimMemory(int level);
