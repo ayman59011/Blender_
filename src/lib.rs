@@ -12,6 +12,7 @@ pub mod engine_edit;
 pub mod engine_mod_sculpt;
 pub mod engine_pbr_lights;
 pub mod engine_rig_anim;
+pub mod engine_sim_render;
 pub mod engine_uv_paint;
 pub mod format_gltf;
 pub mod format_obj;
@@ -23,9 +24,11 @@ pub mod modifiers;
 pub mod paint;
 pub mod pbr;
 pub mod project_brs;
+pub mod render_bridge;
 pub mod rig_state;
 pub mod scene;
 pub mod sculpt;
+pub mod sim_proc;
 pub mod uv;
 
 #[cfg(target_os = "android")]
@@ -1211,5 +1214,74 @@ mod tests {
         assert!((eng2.rig.cameras[&cam_id].focal_mm - 35.0).abs() < 1e-3);
         assert!(!eng2.rig.anim.tracks.is_empty());
         assert_eq!(eng2.rig.anim.end, 60);
+    }
+
+    #[test]
+    fn test_sim_terrain_cloth_geonodes_and_rigid_bake() {
+        use crate::engine::Engine;
+        use crate::math::Vec3;
+
+        let mut eng = Engine::default();
+        // Terrain + cursor brush
+        eng.add_terrain_object(12, 2.0, 5).expect("terrain");
+        let tid = eng.scene.active_id.unwrap();
+        let before_y = eng.scene.find(tid).unwrap().mesh.vertices[0].pos[1];
+        eng.cursor_pos = Vec3::new(
+            eng.scene.find(tid).unwrap().mesh.vertices[0].pos[0],
+            before_y,
+            eng.scene.find(tid).unwrap().mesh.vertices[0].pos[2],
+        );
+        eng.sim.terrain_brush_raise = true;
+        eng.sculpt_terrain_at_cursor(2.0, 0.5).expect("raise terrain");
+        let after_y = eng.scene.find(tid).unwrap().mesh.vertices[0].pos[1];
+        assert!(after_y > before_y + 0.1);
+
+        // GeoNodes-lite + Scatter
+        eng.run_geo_nodes_lite(16, 1.4, 7).expect("geonodes");
+        assert!(eng.scene.objects.len() >= 4);
+
+        // Rigid body + bake to keyframes
+        let cube_id = eng.scene.objects[0].id;
+        eng.scene.select_only(cube_id);
+        eng.scene.find_mut(cube_id).unwrap().transform.position = Vec3::new(0.0, 4.0, 0.0);
+        eng.add_rigid_body_active(false).expect("rigid");
+        let msg = eng.bake_rigid_to_keyframes(20).expect("bake");
+        assert!(msg.contains("Baked 20 frames"));
+        assert!(eng.rig.anim.has_keys(cube_id));
+
+        // Cloth Verlet step
+        eng.add_cloth_object().expect("cloth");
+        let cid = eng.scene.active_id.unwrap();
+        let c_before = eng.scene.find(cid).unwrap().mesh.vertices.last().unwrap().pos[1];
+        eng.step_cloth_sims(10).expect("step cloth");
+        let c_after = eng.scene.find(cid).unwrap().mesh.vertices.last().unwrap().pos[1];
+        assert!(c_after < c_before, "cloth free corner should drop under gravity");
+    }
+
+    #[test]
+    fn test_cpu_pathtracer_compositor_and_brs_v7() {
+        use crate::engine::Engine;
+        use crate::project_brs;
+
+        let mut eng = Engine::default();
+        eng.set_compositor(1.25, 1.15, 1.2, 0.3, 0.4);
+        eng.sim.gravity = -3.71; // Mars gravity
+
+        let png = eng.render_path_trace_png(64, 48, 2, false);
+        assert!(png.len() > 100);
+        assert_eq!(&png[0..8], &[137, 80, 78, 71, 13, 10, 26, 10], "valid PNG magic");
+
+        // Transparent background PNG
+        let png_a = eng.render_path_trace_png(64, 48, 1, true);
+        assert_eq!(&png_a[0..8], &[137, 80, 78, 71, 13, 10, 26, 10]);
+
+        // .brs v7 round-trip
+        assert!(eng.state_json(60.0).contains("\"simRender\""));
+        let bytes = project_brs::save_project(&eng);
+        let mut eng2 = Engine::default();
+        project_brs::load_project(&mut eng2, &bytes).expect("load v7");
+        assert!((eng2.sim.gravity - (-3.71)).abs() < 1e-3);
+        assert!((eng2.compositor.exposure - 1.25).abs() < 1e-3);
+        assert!((eng2.compositor.denoise - 0.4).abs() < 1e-3);
     }
 }

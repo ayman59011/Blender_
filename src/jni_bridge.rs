@@ -161,7 +161,7 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_onSurfaceCreated(
         match Renderer::new() {
             Ok(r) => {
                 app.renderer = Some(r);
-                log_info("Rust Renderer v1.4.0 ready");
+                log_info("Rust Renderer v1.6.0 ready");
             }
             Err(e) => {
                 log_error(&format!("Renderer init error: {e}"));
@@ -2115,5 +2115,190 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_getGraphJson(
 ) -> JString {
     let json = with_app("{\"tracks\":[]}".to_string(), |app| app.engine.graph_json());
     unsafe { new_jstring(env, &json) }
+}
+
+// =========================================================================
+// Phase 14 (v1.5): Simulation & Procedural Generation
+// Phase 15 (v1.6): CPU Path Tracer, Compositor & Blender Desktop Bridge
+// =========================================================================
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_addTerrainObject(
+    env: JNIEnv,
+    _cls: JClass,
+    segs: JInt,
+    height: JFloat,
+    seed: JInt,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let r = app.engine.add_terrain_object(segs, height, seed);
+        result_to_msg(&mut app.engine, r)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_sculptTerrainAtCursor(
+    env: JNIEnv,
+    _cls: JClass,
+    radius: JFloat,
+    strength: JFloat,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let r = app.engine.sculpt_terrain_at_cursor(radius, strength);
+        result_to_msg(&mut app.engine, r)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_setTerrainBrushRaise(
+    _env: JNIEnv,
+    _cls: JClass,
+    raise: JBoolean,
+) {
+    with_app((), |app| {
+        app.engine.sim.terrain_brush_raise = raise != 0;
+    });
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_runGeoNodesLite(
+    env: JNIEnv,
+    _cls: JClass,
+    count: JInt,
+    noiseAmp: JFloat,
+    seed: JInt,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let r = app.engine.run_geo_nodes_lite(count, noiseAmp, seed);
+        result_to_msg(&mut app.engine, r)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_scatterActiveObject(
+    env: JNIEnv,
+    _cls: JClass,
+    count: JInt,
+    radius: JFloat,
+    seed: JInt,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let r = app.engine.scatter_active_object(count, radius, seed);
+        result_to_msg(&mut app.engine, r)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_addRigidBodyActive(
+    env: JNIEnv,
+    _cls: JClass,
+    isStatic: JBoolean,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let r = app.engine.add_rigid_body_active(isStatic != 0);
+        result_to_msg(&mut app.engine, r)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_stepRigidBodies(
+    _env: JNIEnv,
+    _cls: JClass,
+    dt: JFloat,
+) -> JInt {
+    with_app(0, |app| app.engine.step_rigid_bodies(dt) as JInt)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_bakeRigidToKeyframes(
+    env: JNIEnv,
+    _cls: JClass,
+    frames: JInt,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let r = app.engine.bake_rigid_to_keyframes(frames);
+        result_to_msg(&mut app.engine, r)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_addClothObject(
+    env: JNIEnv,
+    _cls: JClass,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let r = app.engine.add_cloth_object();
+        result_to_msg(&mut app.engine, r)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_stepClothSims(
+    env: JNIEnv,
+    _cls: JClass,
+    steps: JInt,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let r = app.engine.step_cloth_sims(steps);
+        result_to_msg(&mut app.engine, r)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_setCompositor(
+    _env: JNIEnv,
+    _cls: JClass,
+    exposure: JFloat,
+    contrast: JFloat,
+    saturation: JFloat,
+    bloom: JFloat,
+    denoise: JFloat,
+) {
+    with_app((), |app| {
+        app.engine.set_compositor(exposure, contrast, saturation, bloom, denoise);
+    });
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_renderPathTracePng(
+    env: JNIEnv,
+    _cls: JClass,
+    width: JInt,
+    height: JInt,
+    samples: JInt,
+    transparentBg: JBoolean,
+) -> JByteArray {
+    let bytes = with_app(Vec::new(), |app| {
+        app.engine.render_path_trace_png(
+            width.max(64) as u32,
+            height.max(64) as u32,
+            samples.max(1) as u32,
+            transparentBg != 0,
+        )
+    });
+    unsafe { new_jbyte_array(env, &bytes) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_sendToDesktopBridge(
+    env: JNIEnv,
+    _cls: JClass,
+    hostPort: JString,
+    asBrs: JBoolean,
+) -> JString {
+    let hp = unsafe { get_string(env, hostPort) };
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let r = app.engine.send_to_desktop_bridge(&hp, asBrs != 0);
+        result_to_msg(&mut app.engine, r)
+    });
+    unsafe { new_jstring(env, &msg) }
 }
 

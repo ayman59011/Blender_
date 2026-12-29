@@ -186,6 +186,23 @@ public final class NativeBridge {
     public static native String animClearSelected();
     public static native String getGraphJson();
 
+    // Phase 14 (v1.5): Simulation & Procedural Generation
+    public static native String addTerrainObject(int segs, float height, int seed);
+    public static native String sculptTerrainAtCursor(float radius, float strength);
+    public static native void setTerrainBrushRaise(boolean raise);
+    public static native String runGeoNodesLite(int count, float noiseAmp, int seed);
+    public static native String scatterActiveObject(int count, float radius, int seed);
+    public static native String addRigidBodyActive(boolean isStatic);
+    public static native int stepRigidBodies(float dt);
+    public static native String bakeRigidToKeyframes(int frames);
+    public static native String addClothObject();
+    public static native String stepClothSims(int steps);
+
+    // Phase 15 (v1.6): CPU Path Tracer, Compositor & Desktop Bridge
+    public static native void setCompositor(float exposure, float contrast, float saturation, float bloom, float denoise);
+    public static native byte[] renderPathTracePng(int width, int height, int samples, boolean transparentBg);
+    public static native String sendToDesktopBridge(String hostPort, boolean asBrs);
+
     public static native void undo();
     public static native void redo();
     public static native void onTrimMemory(int level);

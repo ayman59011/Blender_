@@ -1,0 +1,370 @@
+//! Engine integration for Phase 14 (v1.5 Simulation & Procedural)
+//! and Phase 15 (v1.6 Path Tracer, Compositor & Blender Desktop Bridge).
+
+use crate::animation::{CH_POS, CH_ROT};
+use crate::asset_io::{export_glb, ExportOptions};
+use crate::bvh::Bvh;
+use crate::engine::Engine;
+use crate::math::{Mat4, Vec3};
+use crate::mesh::Mesh;
+use crate::project_brs;
+use crate::render_bridge::{bridge_send_scene, composite_to_png, render_path_trace, PtCamera, PtObject};
+use crate::sim_proc::{
+    bake_instances_mesh, generate_terrain_mesh, scatter_instances, sculpt_terrain_brush,
+    ClothSim, GeoNodeChain, RigidBody, ScatterBatch,
+};
+
+impl Engine {
+    // ------------------------------------------------------------------
+    // Phase 14: Terrain & Geometry Nodes-lite
+    // ------------------------------------------------------------------
+
+    pub fn add_terrain_object(&mut self, segs: i32, height: f32, seed: i32) -> Result<String, String> {
+        let mesh = generate_terrain_mesh(12.0, segs.clamp(8, 64) as usize, 0.24, height.clamp(0.2, 6.0), 4, seed.max(0) as u32);
+        self.scene.push_undo();
+        let id = self.scene.add_object_no_undo("Terrain", mesh);
+        if let Some(o) = self.scene.find_mut(id) {
+            o.material.base_color = [0.34, 0.52, 0.28];
+            o.material.roughness = 0.88;
+        }
+        self.sim.terrain_ids.push(id);
+        self.scene.select_only(id);
+        self.status_message = format!("Added Terrain ({} segs)", segs.clamp(8, 64));
+        self.bump_overlay();
+        self.mark_dirty();
+        Ok(self.status_message.clone())
+    }
+
+    pub fn sculpt_terrain_at_cursor(&mut self, radius: f32, strength: f32) -> Result<String, String> {
+        let id = self.scene.active_id.ok_or("Select a Terrain mesh")?;
+        let wm_inv = self.scene.world_matrix(id).inverse().unwrap_or(Mat4::IDENTITY);
+        let local_c = wm_inv.transform_point(self.cursor_pos);
+        let sign = if self.sim.terrain_brush_raise { 1.0 } else { -1.0 };
+        self.scene.push_undo();
+        let o = self.scene.find_mut(id).ok_or("Object missing")?;
+        let n = sculpt_terrain_brush(o.mesh_mut(), local_c, radius, strength.abs().max(0.05) * sign);
+        let msg = if n > 0 {
+            format!("Terrain {} {n} verts", if sign > 0.0 { "raised" } else { "lowered" })
+        } else {
+            "Move 3D Cursor over terrain first".to_string()
+        };
+        self.status_message = msg.clone();
+        self.mark_dirty();
+        Ok(msg)
+    }
+
+    pub fn run_geo_nodes_lite(&mut self, count: i32, noise_amp: f32, seed: i32) -> Result<String, String> {
+        let chain = GeoNodeChain {
+            grid_size: 12.0,
+            grid_segs: 24,
+            noise_amp: noise_amp.clamp(0.2, 4.5),
+            noise_freq: 0.25,
+            scatter_count: count.clamp(8, 400) as usize,
+            seed: seed.max(1) as u32,
+        };
+        let proto = Mesh::cone(0.32, 1.1, 8);
+        let (terrain, props) = chain.evaluate(&proto);
+        self.scene.push_undo();
+        let tid = self.scene.add_object_no_undo("GN_Terrain", terrain);
+        if let Some(o) = self.scene.find_mut(tid) {
+            o.material.base_color = [0.32, 0.48, 0.25];
+            o.material.roughness = 0.9;
+        }
+        let pid = self.scene.add_object_no_undo("GN_Scatter", props);
+        if let Some(o) = self.scene.find_mut(pid) {
+            o.material.base_color = [0.18, 0.42, 0.20];
+            o.material.roughness = 0.8;
+        }
+        self.sim.terrain_ids.push(tid);
+        self.sim.geo_nodes = chain;
+        self.scene.select_only(pid);
+        self.status_message = format!("GeoNodes: Terrain + {} instances", count.clamp(8, 400));
+        self.bump_overlay();
+        self.mark_dirty();
+        Ok(self.status_message.clone())
+    }
+
+    pub fn scatter_active_object(&mut self, count: i32, radius: f32, seed: i32) -> Result<String, String> {
+        let src_id = self.scene.active_id.ok_or("Select a mesh to scatter")?;
+        let proto = (*self.scene.find(src_id).ok_or("Object missing")?.mesh).clone();
+        let instances = scatter_instances(count.clamp(4, 300) as usize, radius.clamp(1.0, 14.0), seed.max(1) as u32, 0.35, 0.85, 0.25, 0.0);
+        let merged = bake_instances_mesh(&proto, &instances);
+        let col = self.scene.find(src_id).map(|o| o.material.base_color).unwrap_or([0.6, 0.7, 0.5]);
+        self.scene.push_undo();
+        let id = self.scene.add_object_no_undo("Scatter", merged);
+        if let Some(o) = self.scene.find_mut(id) {
+            o.material.base_color = col;
+        }
+        self.sim.scatter_batches.push(ScatterBatch {
+            seed: seed.max(1) as u32,
+            count: instances.len(),
+            radius,
+            instances,
+        });
+        self.scene.select_only(id);
+        self.status_message = format!("Scattered {} instances", count.clamp(4, 300));
+        self.bump_overlay();
+        self.mark_dirty();
+        Ok(self.status_message.clone())
+    }
+
+    // ------------------------------------------------------------------
+    // Phase 14: Rigid Body Lite + Bake to Keyframes
+    // ------------------------------------------------------------------
+
+    pub fn add_rigid_body_active(&mut self, is_static: bool) -> Result<String, String> {
+        let id = self.scene.active_id.ok_or("Select an object")?;
+        let radius = self
+            .scene
+            .find(id)
+            .map(|o| o.world_bounds().radius().max(0.25))
+            .unwrap_or(0.9);
+        let rb = RigidBody {
+            is_static,
+            radius,
+            ..RigidBody::default()
+        };
+        self.sim.rigid_bodies.insert(id, rb);
+        self.status_message = if is_static { "Rigid Body (Static)" } else { "Rigid Body (Dynamic)" }.to_string();
+        self.mark_dirty();
+        Ok(self.status_message.clone())
+    }
+
+    pub fn step_rigid_bodies(&mut self, dt: f32) -> usize {
+        let dt = dt.clamp(0.005, 0.05);
+        let g = self.sim.gravity;
+        let ids: Vec<u32> = self.sim.rigid_bodies.keys().copied().collect();
+        let mut moved = 0usize;
+
+        for &id in &ids {
+            let Some(rb) = self.sim.rigid_bodies.get_mut(&id) else { continue };
+            if rb.is_static {
+                continue;
+            }
+            let Some(o) = self.scene.find_mut(id) else { continue };
+            rb.vel.y += g * dt;
+            o.transform.position += rb.vel * dt;
+            let floor_y = rb.radius * 0.72;
+            if o.transform.position.y < floor_y {
+                o.transform.position.y = floor_y;
+                if rb.vel.y < 0.0 {
+                    rb.vel.y = -rb.vel.y * rb.restitution;
+                    rb.vel.x *= rb.friction;
+                    rb.vel.z *= rb.friction;
+                }
+            }
+            moved += 1;
+        }
+
+        // Pairwise sphere-sphere impulse resolution
+        for i in 0..ids.len() {
+            for j in (i + 1)..ids.len() {
+                let (id_a, id_b) = (ids[i], ids[j]);
+                let (Some(pa), Some(pb)) = (
+                    self.scene.find(id_a).map(|o| o.transform.position),
+                    self.scene.find(id_b).map(|o| o.transform.position),
+                ) else { continue };
+                let (Some(rba), Some(rbb)) = (
+                    self.sim.rigid_bodies.get(&id_a).cloned(),
+                    self.sim.rigid_bodies.get(&id_b).cloned(),
+                ) else { continue };
+                if rba.is_static && rbb.is_static {
+                    continue;
+                }
+                let d = pb - pa;
+                let dist = d.length();
+                let min_d = (rba.radius + rbb.radius) * 0.72;
+                if dist < min_d && dist > 1e-4 {
+                    let n = d / dist;
+                    let pen = min_d - dist;
+                    let (sa, sb) = match (rba.is_static, rbb.is_static) {
+                        (true, false) => (0.0, 1.0),
+                        (false, true) => (1.0, 0.0),
+                        _ => (0.5, 0.5),
+                    };
+                    if let Some(oa) = self.scene.find_mut(id_a) { oa.transform.position -= n * (pen * sa); }
+                    if let Some(ob) = self.scene.find_mut(id_b) { ob.transform.position += n * (pen * sb); }
+                    let rel_v = (rbb.vel - rba.vel).dot(n);
+                    if rel_v < 0.0 {
+                        let e = rba.restitution.min(rbb.restitution);
+                        let j_imp = -(1.0 + e) * rel_v;
+                        if let Some(a) = self.sim.rigid_bodies.get_mut(&id_a) { a.vel -= n * (j_imp * sa); }
+                        if let Some(b) = self.sim.rigid_bodies.get_mut(&id_b) { b.vel += n * (j_imp * sb); }
+                    }
+                }
+            }
+        }
+        self.sim.sim_time += dt;
+        if moved > 0 {
+            self.mark_dirty();
+        }
+        moved
+    }
+
+    /// Runs `frames` steps of Rigid Body Lite and bakes every body's motion to Phase 13 keyframes.
+    pub fn bake_rigid_to_keyframes(&mut self, frames: i32) -> Result<String, String> {
+        if self.sim.rigid_bodies.is_empty() {
+            return Err("Add a Rigid Body first".to_string());
+        }
+        let n = frames.clamp(10, 120);
+        let dt = 1.0 / (self.rig.anim.fps.max(1) as f32);
+        let start = self.rig.anim.start as f32;
+        let ids: Vec<u32> = self.sim.rigid_bodies.keys().copied().collect();
+        let interp = self.rig.anim.default_interp;
+        for f in 0..n {
+            let fr = start + f as f32;
+            for &id in &ids {
+                if let Some(o) = self.scene.find(id) {
+                    let p = o.transform.position;
+                    let r = o.transform.rotation;
+                    self.rig.anim.track_mut(id, CH_POS, -1).set_key(fr, p.x, interp);
+                    self.rig.anim.track_mut(id, CH_POS + 1, -1).set_key(fr, p.y, interp);
+                    self.rig.anim.track_mut(id, CH_POS + 2, -1).set_key(fr, p.z, interp);
+                    self.rig.anim.track_mut(id, CH_ROT, -1).set_key(fr, r.x, interp);
+                    self.rig.anim.track_mut(id, CH_ROT + 1, -1).set_key(fr, r.y, interp);
+                    self.rig.anim.track_mut(id, CH_ROT + 2, -1).set_key(fr, r.z, interp);
+                }
+            }
+            self.step_rigid_bodies(dt);
+        }
+        self.status_message = format!("Baked {n} frames for {} rigid body(ies)", ids.len());
+        self.bump_overlay();
+        self.mark_dirty();
+        Ok(self.status_message.clone())
+    }
+
+    // ------------------------------------------------------------------
+    // Phase 14: Cloth / Soft Body Lite
+    // ------------------------------------------------------------------
+
+    pub fn add_cloth_object(&mut self) -> Result<String, String> {
+        let cloth = ClothSim::new(14, 14, 2.8, 2.6, 3.2);
+        let mesh = cloth.to_mesh();
+        self.scene.push_undo();
+        let id = self.scene.add_object_no_undo("Cloth", mesh);
+        if let Some(o) = self.scene.find_mut(id) {
+            o.material.base_color = [0.78, 0.28, 0.34];
+            o.material.roughness = 0.78;
+        }
+        self.sim.cloths.insert(id, cloth);
+        self.scene.select_only(id);
+        self.status_message = "Added Cloth (14x14 Verlet)".to_string();
+        self.bump_overlay();
+        self.mark_dirty();
+        Ok(self.status_message.clone())
+    }
+
+    pub fn step_cloth_sims(&mut self, steps: i32) -> Result<String, String> {
+        if self.sim.cloths.is_empty() {
+            return Err("Add a Cloth object first".to_string());
+        }
+        let n = steps.clamp(1, 30);
+        let g = self.sim.gravity;
+        let ids: Vec<u32> = self.sim.cloths.keys().copied().collect();
+        for id in ids {
+            if let Some(c) = self.sim.cloths.get_mut(&id) {
+                for _ in 0..n {
+                    c.step(0.016, g, 5);
+                }
+                if let Some(o) = self.scene.find_mut(id) {
+                    c.sync_to_mesh(o.mesh_mut());
+                }
+            }
+        }
+        self.status_message = format!("Stepped cloth ({n} frames)");
+        self.mark_dirty();
+        Ok(self.status_message.clone())
+    }
+
+    // ------------------------------------------------------------------
+    // Phase 15: CPU Path Tracer, Compositor & Blender Desktop Bridge
+    // ------------------------------------------------------------------
+
+    pub fn set_compositor(&mut self, exposure: f32, contrast: f32, saturation: f32, bloom: f32, denoise: f32) {
+        let c = &mut self.compositor;
+        c.exposure = exposure.clamp(0.2, 4.0);
+        c.contrast = contrast.clamp(0.5, 2.0);
+        c.saturation = saturation.clamp(0.0, 2.0);
+        c.bloom = bloom.clamp(0.0, 1.5);
+        c.denoise = denoise.clamp(0.0, 1.0);
+        self.mark_dirty();
+    }
+
+    /// Renders the current viewport camera on CPU with multi-threaded BVH path tracing
+    /// and returns PNG bytes after passing through the Compositor.
+    pub fn render_path_trace_png(&self, w: u32, h: u32, samples: u32, transparent_bg: bool) -> Vec<u8> {
+        let mut objs = Vec::new();
+        for o in &self.scene.objects {
+            if !self.scene.is_object_effectively_visible(o)
+                || self.rig.armatures.contains_key(&o.id)
+                || self.rig.cameras.contains_key(&o.id)
+                || o.light.is_some()
+            {
+                continue;
+            }
+            let model = self.scene.world_matrix(o.id);
+            let Some(inv_model) = model.inverse() else { continue };
+            let mesh = (*o.mesh).clone();
+            if mesh.indices.len() < 3 {
+                continue;
+            }
+            let bvh = Bvh::build(&mesh);
+            objs.push(PtObject {
+                mesh,
+                bvh,
+                model,
+                inv_model,
+                color: o.material.base_color,
+                metallic: o.material.metallic,
+                roughness: o.material.roughness,
+                emission: [
+                    o.material.emission[0] * o.material.emission_strength,
+                    o.material.emission[1] * o.material.emission_strength,
+                    o.material.emission[2] * o.material.emission_strength,
+                ],
+            });
+        }
+        let cam = PtCamera {
+            eye: self.camera.eye(),
+            fwd: self.camera.forward(),
+            right: self.camera.right(),
+            up: self.camera.up(),
+            tan_half_fov: (self.camera.fovy_deg.to_radians() * 0.5).tan(),
+            aspect: (w.max(1) as f32 / h.max(1) as f32).max(0.1),
+            transparent_bg,
+        };
+        let sun = Vec3::new(0.55, 0.82, 0.50).normalized();
+        let (hdr, alpha) = render_path_trace(&objs, &cam, w, h, samples, sun);
+        composite_to_png(&hdr, &alpha, w, h, &self.compositor)
+    }
+
+    pub fn send_to_desktop_bridge(&self, host_port: &str, as_brs: bool) -> Result<String, String> {
+        if as_brs {
+            let data = project_brs::save_project(self);
+            bridge_send_scene(host_port, "/sync", "scene.brs", &data)
+        } else {
+            let data = export_glb(&self.scene, &ExportOptions::default());
+            bridge_send_scene(host_port, "/sync", "scene.glb", &data)
+        }
+    }
+
+    pub fn sim_render_state_json(&self) -> String {
+        let c = &self.compositor;
+        format!(
+            concat!(
+                "{{\"rigid\":{},\"cloth\":{},\"terrains\":{},\"scatter\":{},\"raise\":{},",
+                "\"compExp\":{:.2},\"compCon\":{:.2},\"compSat\":{:.2},\"compBloom\":{:.2},\"compDn\":{:.2}}}"
+            ),
+            self.sim.rigid_bodies.len(),
+            self.sim.cloths.len(),
+            self.sim.terrain_ids.len(),
+            self.sim.scatter_batches.len(),
+            self.sim.terrain_brush_raise,
+            c.exposure,
+            c.contrast,
+            c.saturation,
+            c.bloom,
+            c.denoise
+        )
+    }
+}

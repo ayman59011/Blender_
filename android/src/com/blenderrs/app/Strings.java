@@ -391,4 +391,22 @@ public final class Strings {
                 ? new String[]{"ثابت", "خطي", "بيزير", "ناعم"}
                 : new String[]{"Const", "Lin", "Bez", "Ease"};
     }
+
+    // --- Phase 14 (v1.5) Simulation & Procedural ---
+    public static String secSimProc() { return t("SIMULATION & PROCEDURAL", "المحاكاة والتوليد الإجرائي"); }
+    public static String terrainBtn() { return t("+ Terrain", "+ تضاريس"); }
+    public static String geoNodesBtn() { return t("GeoNodes", "عقد إجرائية"); }
+    public static String scatterBtn() { return t("Scatter", "توزيع عشوائي"); }
+    public static String terrainBrushBtn() { return t("Sculpt Terrain", "تعديل التضاريس"); }
+    public static String addRigidBtn() { return t("+ Rigid Body", "+ جسم صلب"); }
+    public static String stepSimBtn() { return t("Step Sim", "خطوة محاكاة"); }
+    public static String bakeKeysBtn() { return t("Bake Keys", "خبز مفاتيح"); }
+    public static String addClothBtn() { return t("+ Cloth", "+ قماش"); }
+    public static String stepClothBtn() { return t("Step Cloth", "خطوة قماش"); }
+
+    // --- Phase 15 (v1.6) Render & Desktop Bridge ---
+    public static String secRenderBridge() { return t("PATH TRACER & BRIDGE", "التصيير المتقدم والجسر"); }
+    public static String pathTraceBtn() { return t("Path Trace PNG", "تصيير Path Trace"); }
+    public static String pathTraceAlphaBtn() { return t("PT Transparent", "تصيير شفاف"); }
+    public static String sendBridgeBtn() { return t("Send to Blender", "إرسال إلى Blender"); }
 }

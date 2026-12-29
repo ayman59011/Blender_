@@ -18,7 +18,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 const MAGIC: &[u8; 4] = b"BRS1";
-const FORMAT_VERSION: u16 = 6;
+const FORMAT_VERSION: u16 = 7;
 const FLAG_COMPRESSED: u16 = 1;
 const MAX_UNCOMPRESSED_BYTES: usize = 128 * 1024 * 1024;
 const MAX_LZ_DIST: usize = 32767;
@@ -502,6 +502,14 @@ pub fn save_project(engine: &Engine) -> Vec<u8> {
     w.u32(rig_bytes.len() as u32);
     w.buf.extend_from_slice(&rig_bytes);
 
+    // 9. v7 Compositor & Simulation Settings
+    w.f32(engine.sim.gravity);
+    w.f32(engine.compositor.exposure);
+    w.f32(engine.compositor.contrast);
+    w.f32(engine.compositor.saturation);
+    w.f32(engine.compositor.bloom);
+    w.f32(engine.compositor.denoise);
+
     let raw = w.buf;
     let checksum = fnv1a_32(&raw);
     let compressed = lz_compress(&raw);
@@ -957,6 +965,21 @@ pub fn load_project(engine: &mut Engine, bytes: &[u8]) -> Result<String, String>
         crate::rig_state::RigState::default()
     };
 
+    // 9. v7 Compositor & Simulation Settings
+    let (loaded_gravity, loaded_comp) = if version >= 7 {
+        let grav = r.f32()?.clamp(-40.0, 10.0);
+        let comp = crate::render_bridge::CompositorSettings {
+            exposure: r.f32()?.clamp(0.2, 4.0),
+            contrast: r.f32()?.clamp(0.5, 2.0),
+            saturation: r.f32()?.clamp(0.0, 2.0),
+            bloom: r.f32()?.clamp(0.0, 1.5),
+            denoise: r.f32()?.clamp(0.0, 1.0),
+        };
+        (grav, comp)
+    } else {
+        (-9.81, crate::render_bridge::CompositorSettings::default())
+    };
+
     // Commit loaded state atomically
     engine.scene.objects = objects;
     engine.scene.collections = collections;
@@ -984,6 +1007,8 @@ pub fn load_project(engine: &mut Engine, bytes: &[u8]) -> Result<String, String>
     engine.cursor_pos = cursor_pos;
     engine.env = loaded_env;
     engine.rig = loaded_rig;
+    engine.sim.gravity = loaded_gravity;
+    engine.compositor = loaded_comp;
     engine.rig_gc();
     engine.apply_animation();
     if let Some(sel) = engine.scene.selected() {

@@ -185,6 +185,10 @@ pub struct Engine {
     // Rigging, Skinning, Cameras & Animation state (Phase 12 v1.3 & Phase 13 v1.4)
     pub rig: crate::rig_state::RigState,
 
+    // Simulation, Procedural & Compositor state (Phase 14 v1.5 & Phase 15 v1.6)
+    pub sim: crate::sim_proc::SimState,
+    pub compositor: crate::render_bridge::CompositorSettings,
+
     clipboard: Vec<ClipboardItem>,
     pub(crate) drag_mode: DragMode,
     pub(crate) down_pos: Vec2,
@@ -248,6 +252,8 @@ impl Default for Engine {
             env: EnvState::default(),
             tex_rev_counter: 1,
             rig: crate::rig_state::RigState::default(),
+            sim: crate::sim_proc::SimState::new(),
+            compositor: crate::render_bridge::CompositorSettings::default(),
             clipboard: Vec::new(),
             drag_mode: DragMode::None,
             down_pos: Vec2::ZERO,
@@ -1911,6 +1917,7 @@ impl Engine {
             pp.color_balance[0], pp.color_balance[1], pp.color_balance[2]
         );
         let rig_json = self.rig_state_json();
+        let sim_json = self.sim_render_state_json();
 
         format!(
             concat!(
@@ -1923,7 +1930,7 @@ impl Engine {
                 "\"propEnabled\":{},\"propRadius\":{:.2},\"propFalloff\":{},",
                 "\"hasCurve\":{},\"curveType\":{},\"curveBevel\":{:.3},\"curveRes\":{},\"curveClosed\":{},",
                 "\"modifiers\":{},\"sculpt\":{},\"uv\":{},\"paint\":{},",
-                "\"pbr\":{},\"lightObj\":{},\"env\":{},\"pp\":{},\"rig\":{},",
+                "\"pbr\":{},\"lightObj\":{},\"env\":{},\"pp\":{},\"rig\":{},\"simRender\":{},",
                 "\"shading\":{},\"tool\":{},\"axis\":{},\"ortho\":{},\"grid\":{},",
                 "\"upAxis\":{},\"space\":{},\"multiSelect\":{},",
                 "\"snapEnabled\":{},\"snapMove\":{:.2},\"snapRot\":{:.1},\"snapScale\":{:.2},",
@@ -1980,6 +1987,7 @@ impl Engine {
             env_json,
             pp_json,
             rig_json,
+            sim_json,
             self.shading as i32,
             self.tool as i32,
             self.axis as i32,

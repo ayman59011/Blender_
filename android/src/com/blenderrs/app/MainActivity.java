@@ -1946,6 +1946,84 @@ public class MainActivity extends Activity {
         }, 0xFF2A3B2E));
         content.addView(animCamSection);
 
+        // --- PHASE 14 (v1.5): SIMULATION & PROCEDURAL ---
+        LinearLayout simProcSection = new LinearLayout(this);
+        simProcSection.setOrientation(LinearLayout.VERTICAL);
+        simProcSection.addView(sectionHeader(Strings.secSimProc()));
+
+        LinearLayout spRow1 = new LinearLayout(this);
+        TextView terrBtn = chipButton(Strings.terrainBtn(), 0xFF2E4D2B, 0xFFD9FFCC);
+        terrBtn.setOnClickListener(v -> runResultAndSync(() -> NativeBridge.addTerrainObject(28, 2.2f, 7)));
+        TextView gnBtn = chipButton(Strings.geoNodesBtn(), 0xFF314C5E, Color.WHITE);
+        gnBtn.setOnClickListener(v -> runResultAndSync(() -> NativeBridge.runGeoNodesLite(64, 1.9f, 42)));
+        TextView scBtn = chipButton(Strings.scatterBtn(), COL_BTN, COL_TEXT);
+        scBtn.setOnClickListener(v -> runResultAndSync(() -> NativeBridge.scatterActiveObject(36, 5.5f, 11)));
+        spRow1.addView(terrBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        spRow1.addView(gnBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        spRow1.addView(scBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        simProcSection.addView(spRow1);
+
+        LinearLayout spRow2 = new LinearLayout(this);
+        TextView tRaiseBtn = chipButton(Strings.terrainBrushBtn() + " +", COL_BTN, 0xFFB5FF9E);
+        tRaiseBtn.setOnClickListener(v -> {
+            glView.queueEvent(() -> NativeBridge.setTerrainBrushRaise(true));
+            runResultAndSync(() -> NativeBridge.sculptTerrainAtCursor(1.8f, 0.35f));
+        });
+        TextView tLowerBtn = chipButton(Strings.terrainBrushBtn() + " -", COL_BTN, 0xFFFFB89E);
+        tLowerBtn.setOnClickListener(v -> {
+            glView.queueEvent(() -> NativeBridge.setTerrainBrushRaise(false));
+            runResultAndSync(() -> NativeBridge.sculptTerrainAtCursor(1.8f, 0.35f));
+        });
+        spRow2.addView(tRaiseBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        spRow2.addView(tLowerBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        simProcSection.addView(spRow2);
+
+        LinearLayout spRow3 = new LinearLayout(this);
+        TextView rbBtn = chipButton(Strings.addRigidBtn(), 0xFF4F3824, 0xFFFFDFB5);
+        rbBtn.setOnClickListener(v -> runResultAndSync(() -> NativeBridge.addRigidBodyActive(false)));
+        TextView stepRbBtn = chipButton(Strings.stepSimBtn(), COL_BTN, COL_CYAN);
+        stepRbBtn.setOnClickListener(v -> runAndSync(() -> {
+            for (int k = 0; k < 5; k++) NativeBridge.stepRigidBodies(0.033f);
+        }));
+        TextView bakeBtn = chipButton(Strings.bakeKeysBtn(), 0xFF5A4218, 0xFFFFE599);
+        bakeBtn.setOnClickListener(v -> {
+            runResultAndSync(() -> NativeBridge.bakeRigidToKeyframes(40));
+            refreshGraphEditor();
+        });
+        spRow3.addView(rbBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.1f));
+        spRow3.addView(stepRbBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        spRow3.addView(bakeBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        simProcSection.addView(spRow3);
+
+        LinearLayout spRow4 = new LinearLayout(this);
+        TextView clBtn = chipButton(Strings.addClothBtn(), 0xFF5B2C38, Color.WHITE);
+        clBtn.setOnClickListener(v -> runResultAndSync(NativeBridge::addClothObject));
+        TextView stClBtn = chipButton(Strings.stepClothBtn(), COL_BTN, 0xFFFFB0C2);
+        stClBtn.setOnClickListener(v -> runResultAndSync(() -> NativeBridge.stepClothSims(8)));
+        spRow4.addView(clBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        spRow4.addView(stClBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        simProcSection.addView(spRow4);
+        content.addView(simProcSection);
+
+        // --- PHASE 15 (v1.6): PATH TRACER, COMPOSITOR & DESKTOP BRIDGE ---
+        LinearLayout renderBridgeSection = new LinearLayout(this);
+        renderBridgeSection.setOrientation(LinearLayout.VERTICAL);
+        renderBridgeSection.addView(sectionHeader(Strings.secRenderBridge()));
+
+        LinearLayout rbRow1 = new LinearLayout(this);
+        TextView ptBtn = chipButton(Strings.pathTraceBtn(), 0xFF3E3168, Color.WHITE);
+        ptBtn.setOnClickListener(v -> runPathTraceDialog(false));
+        TextView ptABtn = chipButton(Strings.pathTraceAlphaBtn(), 0xFF284858, Color.WHITE);
+        ptABtn.setOnClickListener(v -> runPathTraceDialog(true));
+        rbRow1.addView(ptBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        rbRow1.addView(ptABtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        renderBridgeSection.addView(rbRow1);
+
+        TextView bridgeBtn = fullWidthButton(Strings.sendBridgeBtn(), 0xFF2D4C5A, Color.WHITE);
+        bridgeBtn.setOnClickListener(v -> showDesktopBridgeDialog());
+        renderBridgeSection.addView(bridgeBtn);
+        content.addView(renderBridgeSection);
+
         // --- MATERIAL ---
         content.addView(sectionHeader(Strings.secMaterial()));
         LinearLayout swatchRow1 = new LinearLayout(this);
@@ -2979,6 +3057,75 @@ public class MainActivity extends Activity {
             final String json = NativeBridge.getGraphJson();
             runOnUiThread(() -> graphEditorView.setGraphJson(json));
         });
+    }
+
+    private void runPathTraceDialog(final boolean transparentBg) {
+        toast("Path Tracing (CPU multi-thread)...");
+        new Thread(() -> {
+            final byte[] png = NativeBridge.renderPathTracePng(320, 240, 4, transparentBg);
+            runOnUiThread(() -> {
+                if (png == null || png.length < 24) {
+                    showErrorDialog("Path Tracer", "Render returned empty image.");
+                    return;
+                }
+                android.graphics.Bitmap bmp = android.graphics.BitmapFactory.decodeByteArray(png, 0, png.length);
+                android.widget.ImageView iv = new android.widget.ImageView(this);
+                iv.setAdjustViewBounds(true);
+                iv.setImageBitmap(bmp);
+                iv.setPadding(dp(8), dp(8), dp(8), dp(8));
+                new AlertDialog.Builder(this)
+                        .setTitle("CPU Path Tracer (320x240 · 4 spp)")
+                        .setView(iv)
+                        .setPositiveButton(Strings.shareBtn() + " PNG", (d, w) -> {
+                            try {
+                                File dir = new File(getCacheDir(), "shared_exports");
+                                if (!dir.exists()) dir.mkdirs();
+                                File out = new File(dir, "pathtrace.png");
+                                try (FileOutputStream fos = new FileOutputStream(out)) {
+                                    fos.write(png);
+                                }
+                                Uri uri = Uri.parse("content://" + ShareProvider.AUTHORITY + "/pathtrace.png");
+                                Intent share = new Intent(Intent.ACTION_SEND);
+                                share.setType("image/png");
+                                share.putExtra(Intent.EXTRA_STREAM, uri);
+                                share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                                startActivity(Intent.createChooser(share, "Share Render PNG"));
+                            } catch (Exception e) {
+                                toast("Share error: " + e.getMessage());
+                            }
+                        })
+                        .setNegativeButton(Strings.close(), null)
+                        .show();
+            });
+        }).start();
+    }
+
+    private void showDesktopBridgeDialog() {
+        final EditText input = new EditText(this);
+        input.setHint("192.168.1.50:8765");
+        input.setText("192.168.1.50:8765");
+        input.setSingleLine(true);
+        new AlertDialog.Builder(this)
+                .setTitle("Blender Desktop Bridge (Wi-Fi LAN)")
+                .setMessage("Run tools/blender_desktop_bridge.py on your PC, then enter IP:port:")
+                .setView(input)
+                .setPositiveButton("Send .glb", (d, w) -> sendBridgeAsync(input.getText().toString().trim(), false))
+                .setNeutralButton("Send .brs", (d, w) -> sendBridgeAsync(input.getText().toString().trim(), true))
+                .setNegativeButton(Strings.cancel(), null)
+                .show();
+    }
+
+    private void sendBridgeAsync(final String addr, final boolean asBrs) {
+        new Thread(() -> {
+            final String msg = NativeBridge.sendToDesktopBridge(addr, asBrs);
+            runOnUiThread(() -> {
+                if (msg != null && msg.startsWith("ERR:")) {
+                    showErrorDialog("Desktop Bridge", msg.substring(4));
+                } else {
+                    toast(msg);
+                }
+            });
+        }).start();
     }
 
     private LinearLayout buildTimelineBar() {
