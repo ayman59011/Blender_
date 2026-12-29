@@ -486,24 +486,67 @@ impl Engine {
     }
 
     /// Dispatches Compute Kernels: `0 = Sculpt Smooth`, `1 = Physics Burst`, `2 = Render Vertex AO`.
-    /// For `Physics Burst`, attempts real Vulkan SPIR-V GPU dispatch on Android when available,
-    /// falling back transparently to parallel CPU Rust threads.
+    /// All three kernels attempt real Vulkan SPIR-V GPU dispatch on Android when a compute queue
+    /// is available, falling back transparently to parallel CPU Rust threads.
     pub fn run_compute_kernel(&mut self, kind: i32) -> Result<String, String> {
-        if kind == 1 && self.vulkan_caps.available && self.vulkan_caps.compute_queue_family.is_some() {
-            if let Ok((avg_y, us)) =
-                crate::vulkan_compute::dispatch_physics_spirv(2048, 12, self.sim.gravity)
-            {
-                let msg = format!(
-                    "Vulkan-SPIRV[PhysicsBurst]: 2048x12 | avg_y={avg_y:.2} | {:.2}ms",
-                    us as f32 / 1000.0
-                );
-                self.status_message = msg.clone();
-                return Ok(msg);
+        let use_vk =
+            self.vulkan_caps.available && self.vulkan_caps.compute_queue_family.is_some();
+        if use_vk {
+            match kind {
+                0 => {
+                    self.scene.push_undo();
+                    let o = self.scene.selected_mut().ok_or("Select a mesh to smooth")?;
+                    if let Ok((verts, us)) =
+                        crate::vulkan_compute::dispatch_sculpt_smooth_spirv(o.mesh_mut(), 0.45, 2)
+                    {
+                        self.mark_dirty();
+                        let msg = format!(
+                            "Vulkan-SPIRV[SculptSmooth]: {verts} verts | 2 passes | {:.2}ms",
+                            us as f32 / 1000.0
+                        );
+                        self.status_message = msg.clone();
+                        return Ok(msg);
+                    }
+                }
+                1 => {
+                    if let Ok((avg_y, us)) =
+                        crate::vulkan_compute::dispatch_physics_spirv(2048, 12, self.sim.gravity)
+                    {
+                        let msg = format!(
+                            "Vulkan-SPIRV[PhysicsBurst]: 2048x12 | avg_y={avg_y:.2} | {:.2}ms",
+                            us as f32 / 1000.0
+                        );
+                        self.status_message = msg.clone();
+                        return Ok(msg);
+                    }
+                }
+                _ => {
+                    self.scene.push_undo();
+                    let o = self.scene.selected().ok_or("Select a mesh to bake AO")?;
+                    if let Ok((colors, us)) =
+                        crate::vulkan_compute::dispatch_vertex_ao_spirv(&o.mesh, 2.2)
+                    {
+                        let n = colors.len();
+                        if let Some(om) = self.scene.selected_mut() {
+                            om.vertex_colors = colors;
+                            om.mesh_mut().bump_revision();
+                        }
+                        self.mark_dirty();
+                        let msg = format!(
+                            "Vulkan-SPIRV[RenderVertexAO]: {n} verts | {:.2}ms",
+                            us as f32 / 1000.0
+                        );
+                        self.status_message = msg.clone();
+                        return Ok(msg);
+                    }
+                }
             }
         }
         let rep = match kind {
             0 => {
-                self.scene.push_undo();
+                if !use_vk {
+                    self.scene.push_undo();
+                }
                 let o = self.scene.selected_mut().ok_or("Select a mesh to smooth")?;
                 let r = crate::compute_kernels::compute_sculpt_smooth(o.mesh_mut(), 0.45, 2);
                 self.mark_dirty();
@@ -514,7 +557,9 @@ impl Engine {
                 r
             }
             _ => {
-                self.scene.push_undo();
+                if !use_vk {
+                    self.scene.push_undo();
+                }
                 let o = self.scene.selected().ok_or("Select a mesh to bake AO")?;
                 let (r, colors) = crate::compute_kernels::compute_render_vertex_ao(&o.mesh);
                 if let Some(om) = self.scene.selected_mut() {

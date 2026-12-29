@@ -1453,7 +1453,7 @@ mod tests {
         assert!(is_valid_spirv(PHYSICS_BURST_SPV), "valid physics_burst.spv");
         assert!(is_valid_spirv(SCULPT_SMOOTH_SPV), "valid sculpt_smooth.spv");
         assert!(is_valid_spirv(VERTEX_AO_SPV), "valid vertex_ao.spv");
-        assert!(spirv_summary().contains("SPIR-V embedded"));
+        assert!(spirv_summary().contains("SPIR-V"));
 
         // 2. Round-trip rigged & animated GLB export -> import
         let mut eng = Engine::default();
@@ -1476,5 +1476,27 @@ mod tests {
         assert!(has_bones, "imported engine should have armature bones");
         assert!(!eng2.rig.skins.is_empty(), "imported engine should have skin data");
         assert!(!eng2.rig.anim.tracks.is_empty(), "imported engine should have animation tracks");
+    }
+
+    #[test]
+    fn test_v33_vulkan_buffer_packers_and_spirv_ready() {
+        use crate::vulkan_compute::{
+            pack_sculpt_smooth_buffers, pack_vertex_ao_buffers, spirv_summary,
+        };
+
+        let cube = Mesh::cube(2.0);
+        let (pos, adj, spans) = pack_sculpt_smooth_buffers(&cube);
+        assert_eq!(pos.len(), cube.vertices.len());
+        assert_eq!(spans.len(), cube.vertices.len());
+        assert!(!adj.is_empty());
+        for sp in &spans {
+            assert!((sp[0] + sp[1]) as usize <= adj.len());
+        }
+
+        let (ao_pos, ao_nrm, stride) = pack_vertex_ao_buffers(&cube);
+        assert_eq!(ao_pos.len(), cube.vertices.len());
+        assert_eq!(ao_nrm.len(), cube.vertices.len());
+        assert!(stride >= 1);
+        assert!(spirv_summary().contains("SPIR-V(3/3 GPU)"));
     }
 }

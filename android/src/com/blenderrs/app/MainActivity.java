@@ -3901,6 +3901,15 @@ public class MainActivity extends Activity {
         }).start();
     }
 
+    private static boolean glbHasSkins(byte[] b) {
+        if (b == null || b.length < 28) return false;
+        if (b[0] != 'g' || b[1] != 'l' || b[2] != 'T' || b[3] != 'F') return false;
+        int jsonLen = (b[12] & 0xFF) | ((b[13] & 0xFF) << 8) | ((b[14] & 0xFF) << 16) | ((b[15] & 0xFF) << 24);
+        if (jsonLen <= 0 || 20 + jsonLen > b.length) return false;
+        String json = new String(b, 20, Math.min(jsonLen, 131072), StandardCharsets.UTF_8);
+        return json.contains("\"skins\"");
+    }
+
     private void showExportDialog() {
         String[] fmts = {"GLB (.glb)", "glTF 2.0 (.gltf)", "Wavefront (.obj)", "Material (.mtl)",
                 "STL Binary (.stl)", "STL ASCII (.stl)", "PLY ASCII (.ply)", "3MF (.3mf)"};
@@ -4222,9 +4231,10 @@ public class MainActivity extends Activity {
                     throw new Exception("No supported 3D model found inside archive");
                 }
                 glView.queueRenderAction(() -> {
+                    final boolean isRiggedGlb = !forceBrs && low.endsWith(".glb") && glbHasSkins(bytes);
                     final String res = forceBrs
                             ? NativeBridge.loadProjectBrs(bytes)
-                            : NativeBridge.importFile(fileName, bytes);
+                            : (isRiggedGlb ? NativeBridge.importRiggedGlb(bytes) : NativeBridge.importFile(fileName, bytes));
                     final String json = NativeBridge.getStateJson();
                     runOnUiThread(() -> {
                         if (res != null && res.startsWith("ERR:")) {
@@ -4595,7 +4605,7 @@ public class MainActivity extends Activity {
         card.addView(title);
 
         TextView sub = new TextView(this);
-        sub.setText(Strings.t("Pure Rust 3D Editor · v3.2.0", "محرر ثلاثي الأبعاد بـ Rust · v3.2.0"));
+        sub.setText(Strings.t("Pure Rust 3D Editor · v3.3.0", "محرر ثلاثي الأبعاد بـ Rust · v3.3.0"));
         sub.setTextColor(COL_MUTED);
         sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         sub.setPadding(0, dp(4), 0, dp(18));
@@ -4897,7 +4907,7 @@ public class MainActivity extends Activity {
         box.addView(undoRow);
 
         new AlertDialog.Builder(this)
-                .setTitle(Strings.t("Settings (v3.2.0)", "الإعدادات (v3.2.0)"))
+                .setTitle(Strings.t("Settings (v3.3.0)", "الإعدادات (v3.3.0)"))
                 .setView(box)
                 .setPositiveButton(Strings.t("AR / EN", "تبديل اللغة"), (d, w) -> {
                     Strings.toggle(this);
@@ -4911,10 +4921,10 @@ public class MainActivity extends Activity {
         glView.queueEvent(() -> {
             final String info = NativeBridge.probeVulkanCaps();
             runOnUiThread(() -> new AlertDialog.Builder(this)
-                    .setTitle(Strings.t("Vulkan & Compute Hardware (v3.2.0)", "عتاد Vulkan والحوسبة (v3.2.0)"))
+                    .setTitle(Strings.t("Vulkan & Compute Hardware (v3.3.0)", "عتاد Vulkan والحوسبة (v3.3.0)"))
                     .setMessage(info + "\n\n" + Strings.t(
-                            "Viewport rasterization stays on OpenGL ES 3.0 for universal stability. PhysicsBurst executes via embedded SPIR-V Vulkan Compute when available (with parallel Rust CPU fallback); Smooth and Vertex AO SPIR-V modules are embedded and currently run on CPU threads.",
-                            "يبقى تصيير المشهد على OpenGL ES 3.0 لأقصى استقرار. تعمل نواة PhysicsBurst عبر Vulkan Compute SPIR-V عند توفره (مع تراجع تلقائي لخيوط Rust على المعالج)، بينما شيدرات التنعيم و AO مدمجة وجاهزة وتعمل حالياً على المعالج."))
+                            "Viewport rasterization stays on OpenGL ES 3.0 for universal stability. All 3 embedded SPIR-V compute kernels (SculptSmooth, PhysicsBurst, RenderVertexAO) execute on Vulkan GPU compute when available, with automatic multi-core Rust CPU fallback.",
+                            "يبقى تصيير المشهد على OpenGL ES 3.0 لأقصى استقرار. تعمل الآن جميع نوى SPIR-V الثلاث (التنعيم، الفيزياء، و AO) عبر Vulkan GPU Compute عند توفره، مع تراجع تلقائي لخيوط Rust على المعالج."))
                     .setPositiveButton(Strings.t("Use GLES3", "استخدام GLES3"), (d, w) ->
                             runResultAndSync(() -> NativeBridge.setGfxBackend(0)))
                     .setNegativeButton(Strings.close(), null)
