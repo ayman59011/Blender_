@@ -304,6 +304,26 @@ public class MainActivity extends Activity {
     private byte[] pendingSaveBrs = null;
     private boolean hasUnsavedChanges = false;
 
+    // v6.1.0: Customizable Top/Side Toolbars, Smart Live Search & IME Insets
+    private FrameLayout rootLayout;
+    private ScrollView inspectorScroll;
+    private LinearLayout inspectorContent;
+    private int topBarLayout = 0;  // 0=Classic, 1=Compact 10
+    private int topBarBg = 0;      // 0=Solid, 1=Glass, 2=None
+    private int sideBarLayout = 0; // 0=Classic, 1=Compact 5
+    private int sideBarBg = 0;     // 0=Solid, 1=Glass, 2=None
+    private int sideBarPos = 0;    // 0=Left, 1=Right
+    private int topCompactOpenGroup = -1;  // -1=None, 0=Mode/Panels, 1=Shading, 2=View
+    private int sideCompactOpenGroup = -1; // -1=None, 0=Tool, 1=Axis
+    private int imeBottomPx = 0;
+    private final TextView[] topCompactGroupBtns = new TextView[3];
+    private LinearLayout topCompactSubRow;
+    private TextView compactSelBtn, compactAxisBtn;
+    private LinearLayout compactSelList, compactAxisList;
+    private Runnable pendingSearchJump;
+    private int curTool = 0;
+    private int curAxis = 0;
+
     private static final float[][] COLOR_SWATCHES = new float[][]{
             {0.80f, 0.80f, 0.82f},
             {1.00f, 0.52f, 0.12f},
@@ -320,7 +340,19 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         Strings.load(this);
 
+        android.content.SharedPreferences uiPrefs = getSharedPreferences("bmrs_prefs", MODE_PRIVATE);
+        topBarLayout = uiPrefs.getInt("top_bar_layout", 0);
+        topBarBg = uiPrefs.getInt("top_bar_bg", 0);
+        sideBarLayout = uiPrefs.getInt("side_bar_layout", 0);
+        sideBarBg = uiPrefs.getInt("side_bar_bg", 0);
+        sideBarPos = uiPrefs.getInt("side_bar_pos", 0);
+        boolean skipHomeOnce = uiPrefs.getBoolean("skip_home_once", false);
+        if (skipHomeOnce) {
+            uiPrefs.edit().putBoolean("skip_home_once", false).apply();
+        }
+
         FrameLayout root = new FrameLayout(this);
+        rootLayout = root;
         root.setBackgroundColor(0xFF1F2023);
         root.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
 
@@ -350,7 +382,7 @@ public class MainActivity extends Activity {
         applyChromeDir(topBarView);
         root.addView(topBarView);
 
-        // 3. Left tool rail
+        // 3. Side tool rail (Left or Right)
         leftRailView = buildLeftRail();
         root.addView(leftRailView);
 
@@ -358,14 +390,15 @@ public class MainActivity extends Activity {
         hudPill = buildHudPill();
         root.addView(hudPill);
 
-        // 5. Right collapsible Inspector / Outliner drawer
+        // 5. Collapsible Inspector / Outliner drawer (opposite side of tool rail)
         rightDrawer = buildRightDrawer();
         applyChromeDir(rightDrawer);
         rightDrawer.setVisibility(View.GONE);
         FrameLayout.LayoutParams drawerLp = new FrameLayout.LayoutParams(dp(258), ViewGroup.LayoutParams.MATCH_PARENT);
-        drawerLp.gravity = Gravity.END;
+        drawerLp.gravity = (sideBarPos == 1) ? Gravity.START : Gravity.END;
         drawerLp.topMargin = dp(56);
         drawerLp.bottomMargin = dp(86);
+        drawerLp.leftMargin = dp(8);
         drawerLp.rightMargin = dp(8);
         root.addView(rightDrawer, drawerLp);
 
@@ -409,31 +442,48 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT
         ));
 
-        // 8. Home / Welcome screen overlay (v3.0.1)
+        // 8. Home / Welcome screen overlay (v3.0.1; skipped on in-editor language toggle)
         homeScreenOverlay = buildHomeScreen();
         applyChromeDir(homeScreenOverlay);
-        homeScreenOverlay.setVisibility(View.VISIBLE);
+        homeScreenOverlay.setVisibility(skipHomeOnce ? View.GONE : View.VISIBLE);
         root.addView(homeScreenOverlay, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
         ));
 
-        // Display Cutout & System Bars safe-area alignment (keeps top bar below front camera)
+        // Display Cutout, System Bars & IME Keyboard safe-area alignment
         root.setOnApplyWindowInsetsListener((v, insets) -> {
             int top = insets.getSystemWindowInsetTop();
             int bot = insets.getSystemWindowInsetBottom();
+            int ime = 0;
             if (android.os.Build.VERSION.SDK_INT >= 28 && insets.getDisplayCutout() != null) {
                 top = Math.max(top, insets.getDisplayCutout().getSafeInsetTop());
                 bot = Math.max(bot, insets.getDisplayCutout().getSafeInsetBottom());
             }
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                android.graphics.Insets sys = insets.getInsets(
+                        android.view.WindowInsets.Type.systemBars() | android.view.WindowInsets.Type.displayCutout());
+                android.graphics.Insets imeIns = insets.getInsets(android.view.WindowInsets.Type.ime());
+                top = sys.top;
+                bot = sys.bottom;
+                ime = imeIns.bottom;
+            } else {
+                android.graphics.Rect r = new android.graphics.Rect();
+                root.getWindowVisibleDisplayFrame(r);
+                int screenH = root.getRootView().getHeight();
+                int diff = screenH - r.bottom;
+                if (diff > dp(100)) ime = diff;
+            }
             safeTopPx = top;
             safeBottomPx = bot;
+            imeBottomPx = ime;
             applySafeInsets();
             return insets;
         });
 
         ensureAppExportFolder();
         setContentView(root);
+        applySideBarPositionAndBg();
         applyImmersiveMode();
 
         boolean handledIntent = handleIncomingIntent(getIntent());
@@ -642,10 +692,80 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void styleBarContainer(View v, int bgMode, int radiusDp) {
+        if (v == null) return;
+        if (bgMode == 1) {
+            // Glass: frosted translucent dark tint with subtle bright border
+            v.setBackground(roundBox(0x5A1A1E26, dp(radiusDp), 0x66FFFFFF));
+        } else if (bgMode == 2) {
+            // None: floating buttons with no container box
+            v.setBackground(null);
+        } else {
+            // Solid: classic dark panel
+            v.setBackground(roundBox(COL_PANEL, dp(radiusDp), COL_PANEL_BORDER));
+        }
+    }
+
+    private void rebuildTopBarInPlace() {
+        if (rootLayout == null) return;
+        int idx = topBarView != null ? rootLayout.indexOfChild(topBarView) : -1;
+        if (topBarView != null) rootLayout.removeView(topBarView);
+        topCompactOpenGroup = -1;
+        topBarView = buildTopBar();
+        applyChromeDir(topBarView);
+        if (idx >= 0) rootLayout.addView(topBarView, idx);
+        else rootLayout.addView(topBarView);
+        applySafeInsets();
+        syncState();
+    }
+
+    private void rebuildSideBarInPlace() {
+        if (rootLayout == null) return;
+        int idx = leftRailView != null ? rootLayout.indexOfChild(leftRailView) : -1;
+        if (leftRailView != null) rootLayout.removeView(leftRailView);
+        sideCompactOpenGroup = -1;
+        leftRailView = buildLeftRail();
+        if (idx >= 0) rootLayout.addView(leftRailView, idx);
+        else rootLayout.addView(leftRailView);
+        applySideBarPositionAndBg();
+        applySafeInsets();
+        syncState();
+    }
+
+    private void applySideBarPositionAndBg() {
+        if (leftRailView != null && leftRailView.getLayoutParams() instanceof FrameLayout.LayoutParams) {
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) leftRailView.getLayoutParams();
+            int horiz = (sideBarPos == 1) ? Gravity.END : Gravity.START;
+            int vert = (sideBarLayout == 1) ? Gravity.BOTTOM : Gravity.CENTER_VERTICAL;
+            lp.gravity = horiz | vert;
+            lp.leftMargin = (sideBarPos == 1) ? 0 : dp(8);
+            lp.rightMargin = (sideBarPos == 1) ? dp(8) : 0;
+            leftRailView.setLayoutParams(lp);
+            if (leftRailView instanceof ScrollView && ((ScrollView) leftRailView).getChildCount() > 0) {
+                styleBarContainer(((ScrollView) leftRailView).getChildAt(0), sideBarBg, 10);
+            }
+        }
+        if (rightDrawer != null && rightDrawer.getLayoutParams() instanceof FrameLayout.LayoutParams) {
+            FrameLayout.LayoutParams dlp = (FrameLayout.LayoutParams) rightDrawer.getLayoutParams();
+            dlp.gravity = (sideBarPos == 1) ? Gravity.START : Gravity.END;
+            dlp.leftMargin = dp(8);
+            dlp.rightMargin = dp(8);
+            rightDrawer.setLayoutParams(dlp);
+        }
+    }
+
     private View buildTopBar() {
+        if (topBarLayout == 1) {
+            return buildTopBarCompact10();
+        }
+        return buildTopBarClassic();
+    }
+
+    private View buildTopBarClassic() {
+        topCompactSubRow = null;
         HorizontalScrollView scroll = new HorizontalScrollView(this);
         scroll.setHorizontalScrollBarEnabled(false);
-        scroll.setBackground(roundBox(COL_PANEL, dp(10), COL_PANEL_BORDER));
+        styleBarContainer(scroll, topBarBg, 10);
         scroll.setPadding(dp(6), dp(4), dp(6), dp(4));
 
         LinearLayout row = new LinearLayout(this);
@@ -774,15 +894,7 @@ public class MainActivity extends Activity {
 
         panelToggleBtn = chipButton(Strings.inspector(), COL_ORANGE, 0xFF1A1B1E);
         panelToggleBtn.setTypeface(Typeface.DEFAULT_BOLD);
-        panelToggleBtn.setOnClickListener(v -> {
-            boolean show = rightDrawer.getVisibility() != View.VISIBLE;
-            rightDrawer.setVisibility(show ? View.VISIBLE : View.GONE);
-            panelToggleBtn.setText(show ? Strings.close() : Strings.inspector());
-            if (show) {
-                lastOutlinerSignature = "";
-                syncState();
-            }
-        });
+        panelToggleBtn.setOnClickListener(v -> toggleInspectorDrawer());
         row.addView(panelToggleBtn);
 
         scroll.addView(row);
@@ -799,14 +911,243 @@ public class MainActivity extends Activity {
         return scroll;
     }
 
+    private void toggleInspectorDrawer() {
+        boolean show = rightDrawer.getVisibility() != View.VISIBLE;
+        rightDrawer.setVisibility(show ? View.VISIBLE : View.GONE);
+        if (panelToggleBtn != null) {
+            panelToggleBtn.setText(show ? (topBarLayout == 1 ? "✕" : Strings.close())
+                    : (topBarLayout == 1 ? "▤" : Strings.inspector()));
+        }
+        if (show) {
+            lastOutlinerSignature = "";
+            syncState();
+        }
+    }
+
+    private TextView compactTopBtn(String label, int bg, int fg) {
+        TextView b = chipButton(label, bg, fg);
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        b.setPadding(dp(7), dp(5), dp(7), dp(5));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.rightMargin = dp(3);
+        b.setLayoutParams(lp);
+        return b;
+    }
+
+    private View buildTopBarCompact10() {
+        LinearLayout wrap = new LinearLayout(this);
+        wrap.setOrientation(LinearLayout.VERTICAL);
+        wrap.setGravity(Gravity.START);
+
+        HorizontalScrollView scroll = new HorizontalScrollView(this);
+        scroll.setHorizontalScrollBarEnabled(false);
+        styleBarContainer(scroll, topBarBg, 10);
+        scroll.setPadding(dp(4), dp(4), dp(4), dp(4));
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+
+        // 1. Inspector
+        boolean inspOpen = rightDrawer != null && rightDrawer.getVisibility() == View.VISIBLE;
+        panelToggleBtn = compactTopBtn(inspOpen ? "✕" : "▤", COL_ORANGE, 0xFF1A1B1E);
+        panelToggleBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        panelToggleBtn.setOnClickListener(v -> toggleInspectorDrawer());
+        row.addView(panelToggleBtn);
+
+        // 2. File
+        TextView fileBtn = compactTopBtn("📁", 0xFF4D3B6E, 0xFFFFE7C2);
+        fileBtn.setOnClickListener(v -> showFileMenuDialog());
+        row.addView(fileBtn);
+
+        // 3. Home
+        TextView homeBtn = compactTopBtn("⌂", 0xFF334A66, Color.WHITE);
+        homeBtn.setOnClickListener(v -> showHomeScreen(true));
+        row.addView(homeBtn);
+
+        // 4. Undo
+        undoBtn = compactTopBtn("↶", COL_BTN, COL_TEXT);
+        undoBtn.setOnClickListener(v -> runAndSync(NativeBridge::undo));
+        row.addView(undoBtn);
+
+        // 5. Redo
+        redoBtn = compactTopBtn("↷", COL_BTN, COL_TEXT);
+        redoBtn.setOnClickListener(v -> runAndSync(NativeBridge::redo));
+        row.addView(redoBtn);
+
+        // 6. Snap
+        snapBtn = compactTopBtn("⊞", COL_BTN, COL_TEXT);
+        snapBtn.setOnClickListener(v -> runAndSync(() ->
+                NativeBridge.setSnapSettings(!curSnapEnabled, curSnapMove, curSnapRot, curSnapScale)));
+        snapBtn.setOnLongClickListener(v -> { showSnapDialog(); return true; });
+        row.addView(snapBtn);
+
+        // 7. World/Local
+        spaceBtn = compactTopBtn("🌐", COL_BTN, COL_TEXT);
+        spaceBtn.setOnClickListener(v -> runAndSync(() -> NativeBridge.setTransformSpace(curSpace == 0 ? 1 : 0)));
+        row.addView(spaceBtn);
+
+        // 8, 9, 10: Three dropdown group buttons (turn GREEN when open!)
+        String[] gIcons = {"◫", "◐", "◉"};
+        for (int g = 0; g < 3; g++) {
+            final int gi = g;
+            TextView gb = compactTopBtn(gIcons[g], COL_BTN, COL_TEXT);
+            gb.setTypeface(Typeface.DEFAULT_BOLD);
+            gb.setOnClickListener(v -> toggleTopCompactGroup(gi));
+            topCompactGroupBtns[g] = gb;
+            row.addView(gb);
+        }
+
+        scroll.addView(row);
+        wrap.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // Sub-row shown directly below the 10 fixed buttons
+        topCompactSubRow = new LinearLayout(this);
+        topCompactSubRow.setOrientation(LinearLayout.HORIZONTAL);
+        topCompactSubRow.setGravity(Gravity.CENTER_VERTICAL);
+        topCompactSubRow.setVisibility(View.GONE);
+        topCompactSubRow.setPadding(dp(4), dp(4), dp(4), dp(4));
+        styleBarContainer(topCompactSubRow, topBarBg, 8);
+
+        HorizontalScrollView subScroll = new HorizontalScrollView(this);
+        subScroll.setHorizontalScrollBarEnabled(false);
+        subScroll.addView(topCompactSubRow);
+        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        subLp.topMargin = dp(4);
+        wrap.addView(subScroll, subLp);
+
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.gravity = Gravity.TOP | Gravity.START;
+        lp.leftMargin = dp(8);
+        lp.rightMargin = dp(8);
+        lp.topMargin = dp(8);
+        wrap.setLayoutParams(lp);
+        return wrap;
+    }
+
+    private void toggleTopCompactGroup(int gi) {
+        if (topCompactSubRow == null) return;
+        if (topCompactOpenGroup == gi) {
+            topCompactOpenGroup = -1;
+            topCompactSubRow.setVisibility(View.GONE);
+        } else {
+            topCompactOpenGroup = gi;
+            topCompactSubRow.removeAllViews();
+            populateTopCompactSubRow(gi);
+            topCompactSubRow.setVisibility(View.VISIBLE);
+        }
+        for (int i = 0; i < 3; i++) {
+            if (topCompactGroupBtns[i] != null) {
+                boolean active = (i == topCompactOpenGroup);
+                topCompactGroupBtns[i].setBackground(roundBox(
+                        active ? 0xFF2E7D32 : COL_BTN, dp(6),
+                        active ? 0xFF81C784 : 0x33FFFFFF));
+                topCompactGroupBtns[i].setTextColor(active ? Color.WHITE : COL_TEXT);
+            }
+        }
+        applySafeInsets();
+    }
+
+    private void populateTopCompactSubRow(int gi) {
+        if (gi == 0) {
+            // Group 1: OBJ, UV, SHD, CRV (Graph)
+            modeToggleBtn = chipButton(Strings.modeObj(), COL_BTN, COL_TEXT);
+            modeToggleBtn.setOnClickListener(v ->
+                    runResultAndSync(() -> NativeBridge.setInteractionMode((curMode + 1) % 5)));
+            topCompactSubRow.addView(modeToggleBtn);
+
+            uvToggleBtn = chipButton(Strings.uvBtn(), COL_BTN, COL_CYAN);
+            uvToggleBtn.setOnClickListener(v -> {
+                boolean show = uvOverlayPanel.getVisibility() != View.VISIBLE;
+                uvOverlayPanel.setVisibility(show ? View.VISIBLE : View.GONE);
+                highlightChip(uvToggleBtn, show);
+                if (show) refreshUvEditor();
+            });
+            topCompactSubRow.addView(uvToggleBtn);
+
+            shdToggleBtn = chipButton(Strings.shdBtn(), COL_BTN, 0xFFF5A623);
+            shdToggleBtn.setOnClickListener(v -> {
+                boolean show = shaderOverlayPanel.getVisibility() != View.VISIBLE;
+                shaderOverlayPanel.setVisibility(show ? View.VISIBLE : View.GONE);
+                highlightChip(shdToggleBtn, show);
+                if (show) refreshShaderGraph();
+            });
+            topCompactSubRow.addView(shdToggleBtn);
+
+            graphToggleBtn = chipButton(Strings.graphBtn(), COL_BTN, 0xFF7CE8A8);
+            graphToggleBtn.setOnClickListener(v -> {
+                boolean show = graphOverlayPanel.getVisibility() != View.VISIBLE;
+                graphOverlayPanel.setVisibility(show ? View.VISIBLE : View.GONE);
+                highlightChip(graphToggleBtn, show);
+                if (show) refreshGraphEditor();
+            });
+            topCompactSubRow.addView(graphToggleBtn);
+        } else if (gi == 1) {
+            // Group 2: Shading modes
+            String[] shadeNames = {
+                    Strings.shadeWire(), Strings.shadeSolid(), Strings.shadeMat(),
+                    Strings.shadeXRay(), Strings.shadeClay(), Strings.shadeChrome()
+            };
+            for (int i = 0; i < shadeNames.length; i++) {
+                final int mode = i;
+                TextView b = chipButton(shadeNames[i], COL_BTN, COL_TEXT);
+                b.setOnClickListener(v -> runAndSync(() -> NativeBridge.setShadingMode(mode)));
+                shadingBtns[i] = b;
+                topCompactSubRow.addView(b);
+            }
+        } else if (gi == 2) {
+            // Group 3: Camera presets, Persp/Ortho, Y/Z-Up, Grid, Light
+            String[] camLabels = {Strings.camFront(), Strings.camRight(), Strings.camTop(), Strings.camIso()};
+            int[] camIds = {0, 1, 2, 5};
+            for (int i = 0; i < camLabels.length; i++) {
+                final int p = camIds[i];
+                TextView b = chipButton(camLabels[i], COL_BTN, COL_TEXT);
+                b.setOnClickListener(v -> glView.queueRenderAction(() -> NativeBridge.setCameraPreset(p)));
+                topCompactSubRow.addView(b);
+            }
+            orthoBtn = chipButton(Strings.persp(), COL_BTN, COL_TEXT);
+            orthoBtn.setOnClickListener(v -> runAndSync(NativeBridge::toggleOrtho));
+            topCompactSubRow.addView(orthoBtn);
+
+            upAxisBtn = chipButton("Y-Up", COL_BTN, COL_TEXT);
+            upAxisBtn.setOnClickListener(v -> runAndSync(() -> NativeBridge.setUpAxis(curUpAxis == 0 ? 1 : 0)));
+            topCompactSubRow.addView(upAxisBtn);
+
+            gridBtn = chipButton(Strings.grid(), COL_BTN, COL_TEXT);
+            gridBtn.setOnClickListener(v -> runAndSync(NativeBridge::toggleGrid));
+            topCompactSubRow.addView(gridBtn);
+
+            TextView lightBtn = chipButton(Strings.light(), COL_BTN, COL_TEXT);
+            lightBtn.setOnClickListener(v -> runAndSync(NativeBridge::cycleLight));
+            topCompactSubRow.addView(lightBtn);
+        }
+        syncState();
+    }
+
     private View buildLeftRail() {
+        if (sideBarLayout == 1) {
+            return buildSideBarCompact5();
+        }
+        return buildSideBarClassic();
+    }
+
+    private View buildSideBarClassic() {
+        compactSelBtn = null;
+        compactAxisBtn = null;
+        compactSelList = null;
+        compactAxisList = null;
+
         ScrollView sv = new ScrollView(this);
         sv.setVerticalScrollBarEnabled(false);
 
         LinearLayout rail = new LinearLayout(this);
         rail.setOrientation(LinearLayout.VERTICAL);
         rail.setGravity(Gravity.CENTER_HORIZONTAL);
-        rail.setBackground(roundBox(COL_PANEL, dp(10), COL_PANEL_BORDER));
+        styleBarContainer(rail, sideBarBg, 10);
         rail.setPadding(dp(4), dp(6), dp(4), dp(6));
 
         String[] tools = {"SEL", "G", "R", "S", "CUR", "MSR", "BOX", "LSO", "KNF"};
@@ -867,7 +1208,7 @@ public class MainActivity extends Activity {
         addQuick.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
         addQuick.setOnClickListener(v -> {
             rightDrawer.setVisibility(View.VISIBLE);
-            panelToggleBtn.setText(Strings.close());
+            if (panelToggleBtn != null) panelToggleBtn.setText(topBarLayout == 1 ? "✕" : Strings.close());
             lastOutlinerSignature = "";
             syncState();
         });
@@ -879,12 +1220,125 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
         );
-        lp.gravity = Gravity.START | Gravity.CENTER_VERTICAL;
-        lp.leftMargin = dp(8);
+        lp.gravity = ((sideBarPos == 1) ? Gravity.END : Gravity.START) | Gravity.CENTER_VERTICAL;
+        lp.leftMargin = (sideBarPos == 1) ? 0 : dp(8);
+        lp.rightMargin = (sideBarPos == 1) ? dp(8) : 0;
         lp.topMargin = dp(52);
         lp.bottomMargin = dp(38);
         sv.setLayoutParams(lp);
         return sv;
+    }
+
+    private View buildSideBarCompact5() {
+        ScrollView sv = new ScrollView(this);
+        sv.setVerticalScrollBarEnabled(false);
+
+        LinearLayout rail = new LinearLayout(this);
+        rail.setOrientation(LinearLayout.VERTICAL);
+        rail.setGravity(Gravity.CENTER_HORIZONTAL);
+        styleBarContainer(rail, sideBarBg, 10);
+        rail.setPadding(dp(4), dp(6), dp(4), dp(6));
+
+        // 1. Expandable Tool (SEL / G / R / S / CUR / MSR / BOX / LSO / KNF)
+        final String[] tools = {"SEL", "G", "R", "S", "CUR", "MSR", "BOX", "LSO", "KNF"};
+        compactSelBtn = railButton(tools[Math.max(0, Math.min(8, curTool))] + " ▾", COL_ORANGE, 0xFF1A1B1E);
+        compactSelBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        compactSelBtn.setOnClickListener(v -> toggleSideCompactGroup(0));
+        rail.addView(compactSelBtn);
+
+        compactSelList = new LinearLayout(this);
+        compactSelList.setOrientation(LinearLayout.VERTICAL);
+        compactSelList.setGravity(Gravity.CENTER_HORIZONTAL);
+        compactSelList.setVisibility(View.GONE);
+        for (int i = 0; i < tools.length; i++) {
+            final int mode = i;
+            TextView b = railButton(tools[i], COL_BTN, COL_TEXT);
+            b.setOnClickListener(v -> {
+                curTool = mode;
+                glView.setCurrentTool(mode);
+                runAndSync(() -> NativeBridge.setToolMode(mode));
+                if (compactSelBtn != null) compactSelBtn.setText(tools[mode] + " ▾");
+                toggleSideCompactGroup(-1);
+            });
+            toolBtns[i] = b;
+            compactSelList.addView(b);
+        }
+        rail.addView(compactSelList);
+
+        // 2. Expandable Axis (ALL / X / Y / Z)
+        final String[] axes = {"ALL", "X", "Y", "Z"};
+        final int[] axisColors = {COL_TEXT, COL_RED, COL_GREEN, COL_BLUE};
+        compactAxisBtn = railButton(axes[Math.max(0, Math.min(3, curAxis))] + " ▾", COL_BTN, axisColors[Math.max(0, Math.min(3, curAxis))]);
+        compactAxisBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        compactAxisBtn.setOnClickListener(v -> toggleSideCompactGroup(1));
+        rail.addView(compactAxisBtn);
+
+        compactAxisList = new LinearLayout(this);
+        compactAxisList.setOrientation(LinearLayout.VERTICAL);
+        compactAxisList.setGravity(Gravity.CENTER_HORIZONTAL);
+        compactAxisList.setVisibility(View.GONE);
+        for (int i = 0; i < 4; i++) {
+            final int a = i;
+            TextView b = railButton(axes[i], COL_BTN, axisColors[i]);
+            b.setOnClickListener(v -> {
+                curAxis = a;
+                runAndSync(() -> NativeBridge.setAxisConstraint(a));
+                if (compactAxisBtn != null) {
+                    compactAxisBtn.setText(axes[a] + " ▾");
+                    compactAxisBtn.setTextColor(axisColors[a]);
+                }
+                toggleSideCompactGroup(-1);
+            });
+            axisBtns[i] = b;
+            compactAxisList.addView(b);
+        }
+        rail.addView(compactAxisList);
+
+        // 3. MLT
+        multiBtn = railButton("MLT", COL_BTN, COL_TEXT);
+        multiBtn.setOnClickListener(v -> runAndSync(() -> NativeBridge.setMultiSelectMode(!curMultiSelect)));
+        rail.addView(multiBtn);
+
+        // 4. FIT
+        TextView fitBtn = railButton("FIT", 0xFF343A46, COL_TEXT);
+        fitBtn.setOnClickListener(v -> glView.queueRenderAction(NativeBridge::frameAll));
+        rail.addView(fitBtn);
+
+        // 5. +
+        TextView addQuick = railButton("+", COL_ORANGE, 0xFF1A1B1E);
+        addQuick.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
+        addQuick.setOnClickListener(v -> {
+            rightDrawer.setVisibility(View.VISIBLE);
+            if (panelToggleBtn != null) panelToggleBtn.setText(topBarLayout == 1 ? "✕" : Strings.close());
+            lastOutlinerSignature = "";
+            syncState();
+        });
+        rail.addView(addQuick);
+
+        sv.addView(rail);
+
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        lp.gravity = ((sideBarPos == 1) ? Gravity.END : Gravity.START) | Gravity.BOTTOM;
+        lp.leftMargin = (sideBarPos == 1) ? 0 : dp(8);
+        lp.rightMargin = (sideBarPos == 1) ? dp(8) : 0;
+        lp.topMargin = dp(52);
+        lp.bottomMargin = dp(84);
+        sv.setLayoutParams(lp);
+        return sv;
+    }
+
+    private void toggleSideCompactGroup(int gi) {
+        if (sideCompactOpenGroup == gi) sideCompactOpenGroup = -1;
+        else sideCompactOpenGroup = gi;
+        if (compactSelList != null) {
+            compactSelList.setVisibility(sideCompactOpenGroup == 0 ? View.VISIBLE : View.GONE);
+        }
+        if (compactAxisList != null) {
+            compactAxisList.setVisibility(sideCompactOpenGroup == 1 ? View.VISIBLE : View.GONE);
+        }
     }
 
     private TextView buildHudPill() {
@@ -948,10 +1402,39 @@ public class MainActivity extends Activity {
         wsScroll.addView(wsRow);
         container.addView(wsScroll);
 
+        // v6.1.0: Pinned Smart Live Search (no Enter needed; jumps + white circular pulse!)
+        EditText searchBox = new EditText(this);
+        searchBox.setHint(Strings.t("Search tools, buttons, objects...", "ابحث عن أداة أو زر أو عنصر..."));
+        searchBox.setHintTextColor(COL_MUTED);
+        searchBox.setTextColor(COL_TEXT);
+        searchBox.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        searchBox.setSingleLine(true);
+        searchBox.setPadding(dp(8), dp(5), dp(8), dp(5));
+        searchBox.setBackground(roundBox(0xFF1A1C20, dp(6), 0x44FFFFFF));
+        LinearLayout.LayoutParams sblp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sblp.bottomMargin = dp(5);
+        searchBox.setLayoutParams(sblp);
+        searchBox.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
+                searchQuery = s == null ? "" : s.toString().trim().toLowerCase(Locale.ROOT);
+                lastOutlinerSignature = "";
+                if (lastStateObj != null) {
+                    rebuildOutliner(lastStateObj);
+                }
+                scheduleSmartInspectorJump(searchQuery);
+            }
+            @Override public void afterTextChanged(Editable s) {}
+        });
+        container.addView(searchBox);
+
         ScrollView scroll = new ScrollView(this);
         scroll.setVerticalScrollBarEnabled(false);
+        inspectorScroll = scroll;
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
+        inspectorContent = content;
 
         wsLayoutGroup = new LinearLayout(this);
         wsLayoutGroup.setOrientation(LinearLayout.VERTICAL);
@@ -968,32 +1451,6 @@ public class MainActivity extends Activity {
         addColBtn.setOnClickListener(v -> showAddCollectionDialog());
         outHeader.addView(addColBtn);
         wsLayoutGroup.addView(outHeader);
-
-        // Search input kept OUTSIDE outlinerList so keyboard focus never resets on diff rebuild!
-        EditText searchBox = new EditText(this);
-        searchBox.setHint(Strings.searchHint());
-        searchBox.setHintTextColor(COL_MUTED);
-        searchBox.setTextColor(COL_TEXT);
-        searchBox.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
-        searchBox.setSingleLine(true);
-        searchBox.setPadding(dp(8), dp(5), dp(8), dp(5));
-        searchBox.setBackground(roundBox(0xFF1A1C20, dp(6), 0x44FFFFFF));
-        LinearLayout.LayoutParams sblp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        sblp.bottomMargin = dp(4);
-        searchBox.setLayoutParams(sblp);
-        searchBox.addTextChangedListener(new TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
-            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
-                searchQuery = s == null ? "" : s.toString().trim().toLowerCase(Locale.ROOT);
-                lastOutlinerSignature = "";
-                if (lastStateObj != null) {
-                    rebuildOutliner(lastStateObj);
-                }
-            }
-            @Override public void afterTextChanged(Editable s) {}
-        });
-        wsLayoutGroup.addView(searchBox);
 
         // Filter row (All / Vis / Sel)
         LinearLayout filterRow = new LinearLayout(this);
@@ -1723,6 +2180,38 @@ public class MainActivity extends Activity {
         texPickRow.addView(baseTexBtn, rowLp(1f));
         texPickRow.addView(normTexBtn, rowLp(1f));
         pbrSection.addView(texPickRow);
+
+        // v6.1.0: Direct shortcut to Shader Graph (GLSL ES 3.0), UV & Graph Editor inside Shading tab
+        LinearLayout editorShortRow = new LinearLayout(this);
+        editorShortRow.setOrientation(LinearLayout.HORIZONTAL);
+        TextView openShdBtn = chipButton(Strings.t("Shader Graph (GLSL)", "عقد الشيدر (GLSL)"), 0xFF4A3520, 0xFFF5A623);
+        openShdBtn.setOnClickListener(v -> {
+            if (shaderOverlayPanel != null) {
+                shaderOverlayPanel.setVisibility(View.VISIBLE);
+                if (shdToggleBtn != null) highlightChip(shdToggleBtn, true);
+                refreshShaderGraph();
+            }
+        });
+        TextView openUvBtn = chipButton(Strings.t("UV", "UV"), 0xFF1E3E4A, COL_CYAN);
+        openUvBtn.setOnClickListener(v -> {
+            if (uvOverlayPanel != null) {
+                uvOverlayPanel.setVisibility(View.VISIBLE);
+                if (uvToggleBtn != null) highlightChip(uvToggleBtn, true);
+                refreshUvEditor();
+            }
+        });
+        TextView openGraphBtn = chipButton(Strings.t("Graph", "منحنيات"), 0xFF203E32, 0xFF7CE8A8);
+        openGraphBtn.setOnClickListener(v -> {
+            if (graphOverlayPanel != null) {
+                graphOverlayPanel.setVisibility(View.VISIBLE);
+                if (graphToggleBtn != null) highlightChip(graphToggleBtn, true);
+                refreshGraphEditor();
+            }
+        });
+        editorShortRow.addView(openShdBtn, rowLp(1.8f));
+        editorShortRow.addView(openUvBtn, rowLp(0.8f));
+        editorShortRow.addView(openGraphBtn, rowLp(0.9f));
+        pbrSection.addView(editorShortRow);
         content.addView(pbrSection);
 
         // --- PHASE 10 (v1.1): LIGHTS, SKY/HDRI IBL & POST-PROCESSING ---
@@ -5033,6 +5522,10 @@ public class MainActivity extends Activity {
     private void applySafeInsets() {
         int t = Math.max(dp(8), safeTopPx + dp(6));
         int b = Math.max(dp(6), safeBottomPx + dp(4));
+        int topBarReserve = (topBarLayout == 1 && topCompactOpenGroup >= 0) ? dp(94) : dp(52);
+        boolean kbOpen = imeBottomPx > dp(80);
+        int kbMargin = kbOpen ? (imeBottomPx + dp(8)) : (b + dp(84));
+
         if (topBarView != null && topBarView.getLayoutParams() instanceof FrameLayout.LayoutParams) {
             FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) topBarView.getLayoutParams();
             lp.topMargin = t;
@@ -5040,14 +5533,19 @@ public class MainActivity extends Activity {
         }
         if (leftRailView != null && leftRailView.getLayoutParams() instanceof FrameLayout.LayoutParams) {
             FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) leftRailView.getLayoutParams();
-            lp.topMargin = t + dp(52);
-            lp.bottomMargin = b + dp(84);
+            lp.topMargin = t + topBarReserve;
+            lp.bottomMargin = kbMargin;
+            lp.gravity = ((sideBarPos == 1) ? Gravity.END : Gravity.START)
+                    | ((sideBarLayout == 1 || kbOpen) ? Gravity.BOTTOM : Gravity.CENTER_VERTICAL);
+            lp.leftMargin = (sideBarPos == 1) ? 0 : dp(8);
+            lp.rightMargin = (sideBarPos == 1) ? dp(8) : 0;
             leftRailView.setLayoutParams(lp);
         }
         if (rightDrawer != null && rightDrawer.getLayoutParams() instanceof FrameLayout.LayoutParams) {
             FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) rightDrawer.getLayoutParams();
-            lp.topMargin = t + dp(52);
-            lp.bottomMargin = b + dp(84);
+            lp.topMargin = t + topBarReserve;
+            lp.bottomMargin = kbMargin;
+            lp.gravity = (sideBarPos == 1) ? Gravity.START : Gravity.END;
             rightDrawer.setLayoutParams(lp);
         }
         if (bottomBarView != null && bottomBarView.getLayoutParams() instanceof FrameLayout.LayoutParams) {
@@ -5060,6 +5558,101 @@ public class MainActivity extends Activity {
             lp.bottomMargin = b + dp(34);
             timelineBar.setLayoutParams(lp);
         }
+    }
+
+    private void toggleLanguageKeepEditor() {
+        getSharedPreferences("bmrs_prefs", MODE_PRIVATE).edit().putBoolean("skip_home_once", true).apply();
+        Strings.toggle(this);
+        recreate();
+    }
+
+    private void scheduleSmartInspectorJump(final String query) {
+        if (pendingSearchJump != null) {
+            animHandler.removeCallbacks(pendingSearchJump);
+        }
+        if (query == null || query.length() < 2 || inspectorContent == null || inspectorScroll == null) return;
+        pendingSearchJump = () -> {
+            // Switch to "All" workspace if needed so hidden sections become searchable
+            View match = findMatchingView(inspectorContent, query, false);
+            if (match == null && activeWorkspace != 0) {
+                activeWorkspace = 0;
+                applyWorkspaceFilter();
+                match = findMatchingView(inspectorContent, query, true);
+            }
+            if (match != null) {
+                final View target = match;
+                target.post(() -> {
+                    if (inspectorScroll == null || inspectorContent == null) return;
+                    int y = 0;
+                    View cur = target;
+                    while (cur != null && cur != inspectorContent && cur.getParent() instanceof View) {
+                        y += cur.getTop();
+                        cur = (View) cur.getParent();
+                    }
+                    int scrollY = Math.max(0, y - dp(60));
+                    inspectorScroll.smoothScrollTo(0, scrollY);
+                    pulseWhiteRing(target);
+                });
+            }
+        };
+        animHandler.postDelayed(pendingSearchJump, 120);
+    }
+
+    private View findMatchingView(View node, String q, boolean includeGone) {
+        if (node == null) return null;
+        if (!includeGone && node.getVisibility() != View.VISIBLE) return null;
+        if (node instanceof TextView && !(node instanceof EditText)) {
+            CharSequence cs = ((TextView) node).getText();
+            if (cs != null && cs.toString().toLowerCase(Locale.ROOT).contains(q)) {
+                return node;
+            }
+        }
+        if (node instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) node;
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                View found = findMatchingView(vg.getChildAt(i), q, includeGone);
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
+
+    private void pulseWhiteRing(final View target) {
+        if (target == null || rootLayout == null) return;
+        final int[] loc = new int[2];
+        final int[] rootLoc = new int[2];
+        target.getLocationOnScreen(loc);
+        rootLayout.getLocationOnScreen(rootLoc);
+        int cx = loc[0] - rootLoc[0] + target.getWidth() / 2;
+        int cy = loc[1] - rootLoc[1] + target.getHeight() / 2;
+        int baseSize = Math.max(dp(44), Math.min(dp(110), Math.max(target.getWidth(), target.getHeight()) + dp(14)));
+
+        final View ring = new View(this);
+        android.graphics.drawable.GradientDrawable gd = new android.graphics.drawable.GradientDrawable();
+        gd.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        gd.setColor(0x22FFFFFF);
+        gd.setStroke(dp(3), Color.WHITE);
+        ring.setBackground(gd);
+
+        FrameLayout.LayoutParams rlp = new FrameLayout.LayoutParams(baseSize, baseSize);
+        rlp.leftMargin = cx - baseSize / 2;
+        rlp.topMargin = cy - baseSize / 2;
+        ring.setPivotX(baseSize / 2f);
+        ring.setPivotY(baseSize / 2f);
+        ring.setScaleX(0.55f);
+        ring.setScaleY(0.55f);
+        ring.setAlpha(0.95f);
+        rootLayout.addView(ring, rlp);
+
+        ring.animate()
+                .scaleX(1.35f)
+                .scaleY(1.35f)
+                .alpha(0f)
+                .setDuration(750)
+                .withEndAction(() -> {
+                    if (rootLayout != null) rootLayout.removeView(ring);
+                })
+                .start();
     }
 
     private LinearLayout buildHomeScreen() {
@@ -5085,7 +5678,7 @@ public class MainActivity extends Activity {
         card.addView(title);
 
         TextView sub = new TextView(this);
-        sub.setText(Strings.t("Pure Rust 3D Editor · v6.0.0", "محرر ثلاثي الأبعاد بـ Rust · v6.0.0"));
+        sub.setText(Strings.t("Pure Rust 3D Editor · v6.1.0", "محرر ثلاثي الأبعاد بـ Rust · v6.1.0"));
         sub.setTextColor(COL_MUTED);
         sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         sub.setPadding(0, dp(4), 0, dp(18));
@@ -5184,7 +5777,7 @@ public class MainActivity extends Activity {
                         case 6: showExportDialog(); break;
                         case 7: exportAndShareOrSave(0, false, true, 1.0f, false, true); break;
                         case 8: showPrintCheckDialog(); break;
-                        case 9: Strings.toggle(this); recreate(); break;
+                        case 9: toggleLanguageKeepEditor(); break;
                         case 10: toggleProfilerHud(); break;
                         case 11: showSplitViewDialog(2); break;
                         case 12: showSettingsDialog(); break;
@@ -5336,10 +5929,146 @@ public class MainActivity extends Activity {
     }
 
     private void showSettingsDialog() {
+        final android.content.SharedPreferences prefs = getSharedPreferences("bmrs_prefs", MODE_PRIVATE);
+        ScrollView sv = new ScrollView(this);
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(16), dp(10), dp(16), dp(6));
+        box.setPadding(dp(14), dp(8), dp(14), dp(8));
 
+        // 1. Top Bar Layout
+        box.addView(sectionHeader(Strings.t("TOP BAR (v6.1)", "الشريط العلوي (v6.1)")));
+        box.addView(smallLabel(Strings.t("Layout", "الشكل")));
+        LinearLayout topLayRow = new LinearLayout(this);
+        final TextView[] topLayBtns = new TextView[2];
+        String[] topLayLabels = {Strings.t("Classic", "العادي الحالي"), Strings.t("Compact 10", "مدمج (10 أزرار)")};
+        for (int i = 0; i < 2; i++) {
+            final int v = i;
+            TextView b = chipButton(topLayLabels[i], topBarLayout == v ? COL_ORANGE : COL_BTN,
+                    topBarLayout == v ? 0xFF1A1B1E : Color.WHITE);
+            b.setOnClickListener(view -> {
+                topBarLayout = v;
+                prefs.edit().putInt("top_bar_layout", v).apply();
+                for (int k = 0; k < 2; k++) {
+                    topLayBtns[k].setBackground(roundBox(k == v ? COL_ORANGE : COL_BTN, dp(6), 0x33FFFFFF));
+                    topLayBtns[k].setTextColor(k == v ? 0xFF1A1B1E : Color.WHITE);
+                }
+                rebuildTopBarInPlace();
+                toast(topLayLabels[v]);
+            });
+            topLayBtns[i] = b;
+            topLayRow.addView(b, rowLp(1f));
+        }
+        box.addView(topLayRow);
+
+        box.addView(smallLabel(Strings.t("Background", "الخلفية")));
+        LinearLayout topBgRow = new LinearLayout(this);
+        final TextView[] topBgBtns = new TextView[3];
+        String[] bgLabels = {Strings.t("Solid", "داكن"), Strings.t("Glass", "زجاجي"), Strings.t("None", "بدون")};
+        for (int i = 0; i < 3; i++) {
+            final int v = i;
+            TextView b = chipButton(bgLabels[i], topBarBg == v ? COL_ORANGE : COL_BTN,
+                    topBarBg == v ? 0xFF1A1B1E : Color.WHITE);
+            b.setOnClickListener(view -> {
+                topBarBg = v;
+                prefs.edit().putInt("top_bar_bg", v).apply();
+                for (int k = 0; k < 3; k++) {
+                    topBgBtns[k].setBackground(roundBox(k == v ? COL_ORANGE : COL_BTN, dp(6), 0x33FFFFFF));
+                    topBgBtns[k].setTextColor(k == v ? 0xFF1A1B1E : Color.WHITE);
+                }
+                rebuildTopBarInPlace();
+                toast(bgLabels[v]);
+            });
+            topBgBtns[i] = b;
+            topBgRow.addView(b, rowLp(1f));
+        }
+        box.addView(topBgRow);
+
+        // 2. Side / Vertical Tool Bar
+        box.addView(sectionHeader(Strings.t("TOOL BAR (v6.1)", "شريط الأدوات العمودي (v6.1)")));
+        box.addView(smallLabel(Strings.t("Layout", "الشكل")));
+        LinearLayout sideLayRow = new LinearLayout(this);
+        final TextView[] sideLayBtns = new TextView[2];
+        String[] sideLayLabels = {Strings.t("Classic", "العادي الحالي"), Strings.t("Compact 5", "مدمج (5 أزرار)")};
+        for (int i = 0; i < 2; i++) {
+            final int v = i;
+            TextView b = chipButton(sideLayLabels[i], sideBarLayout == v ? COL_ORANGE : COL_BTN,
+                    sideBarLayout == v ? 0xFF1A1B1E : Color.WHITE);
+            b.setOnClickListener(view -> {
+                sideBarLayout = v;
+                prefs.edit().putInt("side_bar_layout", v).apply();
+                for (int k = 0; k < 2; k++) {
+                    sideLayBtns[k].setBackground(roundBox(k == v ? COL_ORANGE : COL_BTN, dp(6), 0x33FFFFFF));
+                    sideLayBtns[k].setTextColor(k == v ? 0xFF1A1B1E : Color.WHITE);
+                }
+                rebuildSideBarInPlace();
+                toast(sideLayLabels[v]);
+            });
+            sideLayBtns[i] = b;
+            sideLayRow.addView(b, rowLp(1f));
+        }
+        box.addView(sideLayRow);
+
+        box.addView(smallLabel(Strings.t("Background", "الخلفية")));
+        LinearLayout sideBgRow = new LinearLayout(this);
+        final TextView[] sideBgBtns = new TextView[3];
+        for (int i = 0; i < 3; i++) {
+            final int v = i;
+            TextView b = chipButton(bgLabels[i], sideBarBg == v ? COL_ORANGE : COL_BTN,
+                    sideBarBg == v ? 0xFF1A1B1E : Color.WHITE);
+            b.setOnClickListener(view -> {
+                sideBarBg = v;
+                prefs.edit().putInt("side_bar_bg", v).apply();
+                for (int k = 0; k < 3; k++) {
+                    sideBgBtns[k].setBackground(roundBox(k == v ? COL_ORANGE : COL_BTN, dp(6), 0x33FFFFFF));
+                    sideBgBtns[k].setTextColor(k == v ? 0xFF1A1B1E : Color.WHITE);
+                }
+                applySideBarPositionAndBg();
+                toast(bgLabels[v]);
+            });
+            sideBgBtns[i] = b;
+            sideBgRow.addView(b, rowLp(1f));
+        }
+        box.addView(sideBgRow);
+
+        box.addView(smallLabel(Strings.t("Position (Inspector auto-flips)", "المكان (تتكيف نافذة الأدوات تلقائياً)")));
+        LinearLayout sidePosRow = new LinearLayout(this);
+        final TextView[] sidePosBtns = new TextView[2];
+        String[] posLabels = {Strings.t("Left", "يسار"), Strings.t("Right", "يمين")};
+        for (int i = 0; i < 2; i++) {
+            final int v = i;
+            TextView b = chipButton(posLabels[i], sideBarPos == v ? COL_ORANGE : COL_BTN,
+                    sideBarPos == v ? 0xFF1A1B1E : Color.WHITE);
+            b.setOnClickListener(view -> {
+                sideBarPos = v;
+                prefs.edit().putInt("side_bar_pos", v).apply();
+                for (int k = 0; k < 2; k++) {
+                    sidePosBtns[k].setBackground(roundBox(k == v ? COL_ORANGE : COL_BTN, dp(6), 0x33FFFFFF));
+                    sidePosBtns[k].setTextColor(k == v ? 0xFF1A1B1E : Color.WHITE);
+                }
+                applySideBarPositionAndBg();
+                applySafeInsets();
+                toast(posLabels[v]);
+            });
+            sidePosBtns[i] = b;
+            sidePosRow.addView(b, rowLp(1f));
+        }
+        box.addView(sidePosRow);
+
+        // 3. Viewport & Tools Settings
+        box.addView(sectionHeader(Strings.t("VIEWPORT & TOOLS", "المشهد والأدوات")));
+        LinearLayout vpRow = new LinearLayout(this);
+        TextView snapCfgBtn = chipButton(Strings.t("Snap Settings", "إعدادات الالتقاط"), 0xFF2B4652, COL_CYAN);
+        snapCfgBtn.setOnClickListener(v -> showSnapDialog());
+        TextView gridCfgBtn = chipButton(Strings.t("Grid", "الشبكة"), COL_BTN, Color.WHITE);
+        gridCfgBtn.setOnClickListener(v -> runAndSync(NativeBridge::toggleGrid));
+        TextView orthoCfgBtn = chipButton(Strings.t("Persp/Ortho", "منظور"), COL_BTN, Color.WHITE);
+        orthoCfgBtn.setOnClickListener(v -> runAndSync(NativeBridge::toggleOrtho));
+        vpRow.addView(snapCfgBtn, rowLp(1.2f));
+        vpRow.addView(gridCfgBtn, rowLp(0.8f));
+        vpRow.addView(orthoCfgBtn, rowLp(1f));
+        box.addView(vpRow);
+
+        // 4. Weight Paint Brush
         box.addView(smallLabel(Strings.t("Weight Paint Brush Radius", "حجم فرشاة رسم الأوزان")));
         SeekBar wpRadBar = new SeekBar(this);
         wpRadBar.setMax(100);
@@ -5397,7 +6126,7 @@ public class MainActivity extends Activity {
             final int tid = i;
             TextView tb = chipButton(thNames[i], COL_BTN, Color.WHITE);
             tb.setOnClickListener(v -> {
-                getSharedPreferences("bmrs_prefs", MODE_PRIVATE).edit().putInt("ui_theme", tid).apply();
+                prefs.edit().putInt("ui_theme", tid).apply();
                 applyUiTheme(tid);
                 toast(thNames[tid]);
             });
@@ -5405,13 +6134,12 @@ public class MainActivity extends Activity {
         }
         box.addView(themeRow);
 
+        sv.addView(box);
+
         new AlertDialog.Builder(this)
-                .setTitle(Strings.t("Settings (v6.0.0)", "الإعدادات (v6.0.0)"))
-                .setView(box)
-                .setPositiveButton(Strings.t("AR / EN", "تبديل اللغة"), (d, w) -> {
-                    Strings.toggle(this);
-                    recreate();
-                })
+                .setTitle(Strings.t("Settings (v6.1.0)", "الإعدادات (v6.1.0)"))
+                .setView(sv)
+                .setPositiveButton(Strings.t("AR / EN", "تبديل اللغة"), (d, w) -> toggleLanguageKeepEditor())
                 .setNegativeButton(Strings.close(), null)
                 .show();
     }
