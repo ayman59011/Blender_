@@ -161,7 +161,7 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_onSurfaceCreated(
         match Renderer::new() {
             Ok(r) => {
                 app.renderer = Some(r);
-                log_info("Rust Renderer v1.6.0 ready");
+                log_info("Rust Renderer v2.0.0 ready");
             }
             Err(e) => {
                 log_error(&format!("Renderer init error: {e}"));
@@ -2297,6 +2297,47 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_sendToDesktopBridge(
     let hp = unsafe { get_string(env, hostPort) };
     let msg = with_app("ERR:Panic".to_string(), |app| {
         let r = app.engine.send_to_desktop_bridge(&hp, asBrs != 0);
+        result_to_msg(&mut app.engine, r)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+// =========================================================================
+// Phase 16 (v2.0): Safe Scripting DSL & Local Asset Browser
+// =========================================================================
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_runScript(
+    env: JNIEnv,
+    _cls: JClass,
+    script: JString,
+) -> JString {
+    let s = unsafe { get_string(env, script) };
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let r = app.engine.run_script(&s);
+        result_to_msg(&mut app.engine, r)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_getScriptPreset(
+    env: JNIEnv,
+    _cls: JClass,
+    index: JInt,
+) -> JString {
+    let s = crate::engine::Engine::script_preset(index);
+    unsafe { new_jstring(env, s) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_spawnAssetPreset(
+    env: JNIEnv,
+    _cls: JClass,
+    index: JInt,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let r = app.engine.spawn_asset_preset(index);
         result_to_msg(&mut app.engine, r)
     });
     unsafe { new_jstring(env, &msg) }

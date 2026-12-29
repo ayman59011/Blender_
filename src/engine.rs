@@ -1918,6 +1918,7 @@ impl Engine {
         );
         let rig_json = self.rig_state_json();
         let sim_json = self.sim_render_state_json();
+        let v2_json = self.v2_state_json();
 
         format!(
             concat!(
@@ -1930,7 +1931,7 @@ impl Engine {
                 "\"propEnabled\":{},\"propRadius\":{:.2},\"propFalloff\":{},",
                 "\"hasCurve\":{},\"curveType\":{},\"curveBevel\":{:.3},\"curveRes\":{},\"curveClosed\":{},",
                 "\"modifiers\":{},\"sculpt\":{},\"uv\":{},\"paint\":{},",
-                "\"pbr\":{},\"lightObj\":{},\"env\":{},\"pp\":{},\"rig\":{},\"simRender\":{},",
+                "\"pbr\":{},\"lightObj\":{},\"env\":{},\"pp\":{},\"rig\":{},\"simRender\":{},\"v2\":{},",
                 "\"shading\":{},\"tool\":{},\"axis\":{},\"ortho\":{},\"grid\":{},",
                 "\"upAxis\":{},\"space\":{},\"multiSelect\":{},",
                 "\"snapEnabled\":{},\"snapMove\":{:.2},\"snapRot\":{:.1},\"snapScale\":{:.2},",
@@ -1988,6 +1989,7 @@ impl Engine {
             pp_json,
             rig_json,
             sim_json,
+            v2_json,
             self.shading as i32,
             self.tool as i32,
             self.axis as i32,

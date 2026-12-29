@@ -203,6 +203,11 @@ public final class NativeBridge {
     public static native byte[] renderPathTracePng(int width, int height, int samples, boolean transparentBg);
     public static native String sendToDesktopBridge(String hostPort, boolean asBrs);
 
+    // Phase 16 (v2.0): Safe Scripting DSL & Local Asset Browser
+    public static native String runScript(String script);
+    public static native String getScriptPreset(int index);
+    public static native String spawnAssetPreset(int index);
+
     public static native void undo();
     public static native void redo();
     public static native void onTrimMemory(int level);

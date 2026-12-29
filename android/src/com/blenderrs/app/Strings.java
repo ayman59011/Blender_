@@ -409,4 +409,14 @@ public final class Strings {
     public static String pathTraceBtn() { return t("Path Trace PNG", "تصيير Path Trace"); }
     public static String pathTraceAlphaBtn() { return t("PT Transparent", "تصيير شفاف"); }
     public static String sendBridgeBtn() { return t("Send to Blender", "إرسال إلى Blender"); }
+
+    // --- Phase 16 (v2.0) Ecosystem, Assets, Scripts, Profiler & Tablet ---
+    public static String secV2() { return t("ASSETS, SCRIPTS & PROFILER", "الأصول والسكربتات والأداء"); }
+    public static String scriptBtn() { return t("Run Script...", "تشغيل سكربت..."); }
+    public static String profilerBtn() { return t("Profiler HUD", "لوحة الأداء"); }
+    public static String[] assetNames() {
+        return arabic
+                ? new String[]{"كرة ذهبية", "مسلة سوداء", "عمود خشبي", "منارة نيون", "قاعدة طين", "منصة عرض"}
+                : new String[]{"Gold Orb", "Obsidian", "Oak Pillar", "Neon Cone", "Clay Bust", "Pedestal"};
+    }
 }

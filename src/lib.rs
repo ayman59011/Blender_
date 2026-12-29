@@ -30,6 +30,7 @@ pub mod scene;
 pub mod sculpt;
 pub mod sim_proc;
 pub mod uv;
+pub mod v2_ecosystem;
 
 #[cfg(target_os = "android")]
 pub mod jni_bridge;
@@ -1283,5 +1284,26 @@ mod tests {
         assert!((eng2.sim.gravity - (-3.71)).abs() < 1e-3);
         assert!((eng2.compositor.exposure - 1.25).abs() < 1e-3);
         assert!((eng2.compositor.denoise - 0.4).abs() < 1e-3);
+    }
+
+    #[test]
+    fn test_v2_script_assets_and_profiler() {
+        use crate::engine::Engine;
+
+        let mut eng = Engine::default();
+        let before = eng.scene.objects.len();
+        let msg = eng.run_script(Engine::script_preset(0)).expect("script preset 0");
+        assert!(msg.contains("Script executed"));
+        assert_eq!(eng.scene.objects.len(), before + 2);
+
+        eng.run_script("repeat 2 { add cube; move 1 0 0 }").expect("repeat script");
+        assert_eq!(eng.scene.objects.len(), before + 4);
+
+        eng.spawn_asset_preset(0).expect("gold orb");
+        assert!(eng.scene.selected().unwrap().name.starts_with("GoldOrb"));
+
+        let prof = eng.profiler_snapshot();
+        assert_eq!(prof.warning, "OK");
+        assert!(eng.state_json(60.0).contains("\"v2\""));
     }
 }

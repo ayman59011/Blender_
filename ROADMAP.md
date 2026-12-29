@@ -243,14 +243,14 @@
 
 ---
 
-### المرحلة 16 (`v2.0`) — Vulkan، البرمجة الإجرائية، الأجهزة اللوحية، والنظام البيئي
-*الهدف: وصول التطبيق لمستوى منتج احترافي مكتمل الأركان.*
-- **مُصيّر `Vulkan` اختياري** بجانب `OpenGL ES 3.0` (عبر `ash` أو طبقة تجريد `gfx_backend`) للاستفادة من `Compute Shaders` وأداء أفضل على شرائح Snapdragon/MediaTek الحديثة.
-- **محرك سكربتات خفيف وآمن (`Lua` أو `WASM`):** بديل عملي وآمن عن Python لكتابة أدوات ومولّدات إضافية (`Add-ons / Plugins`).
-- **دعم الأجهزة اللوحية والعمل كحاسوب (`Samsung DeX` / Tablets):** تخطيط لوحات متعدد الأعمدة، `Split View` (منظوران متجاوران)، واختصارات لوحة المفاتيح (`G/R/S/X/Y/Z/Tab/Ctrl+Z/Shift+A`) ودعم الفأرة!
-- **مكتبة الأصول المحلية (`Asset Browser`):** معاينات مصغّرة (`Thumbnails`) لحفظ وإعادة استخدام الأجسام والخامات والفرش.
-- **حزم اختبارات الأداء والتشخيص (`Profiler HUD`):** مراقبة `GPU Frame Time`, `Draw Calls`, `RAM/VRAM` مع **تحذيرات ذكية** قبل تجاوز حدود الجهاز.
-- **توقيع Release رسمي + Build Flavors** + خطة نشر (`F-Droid` / `Google Play` / `GitHub Releases`).
+### المرحلة 16 (`v2.0`) — البرمجة الإجرائية، الأجهزة اللوحية، ومكتبة الأصول ✅ (الأساس مكتمل ضمن `v2.0.0`)
+*الهدف: وصول التطبيق لمستوى منتج متكامل مع نواة Rust نقية بدون مكتبات خارجية.*
+- [ ] **مُصيّر `Vulkan` اختياري** بجانب `OpenGL ES 3.0` (تم تجهيز تجريد `GfxBackend` في `src/v2_ecosystem.rs`، وتنفيذ مسار Vulkan الفعلي مخطط لتحديث مستقبلي).
+- [x] **محرك سكربتات خفيف وآمن (Pure-Rust Procedural DSL):** أوامر `add/move/rot/scale/color/mat/scatter/repeat` مع أمثلة جاهزة.
+- [x] **دعم الأجهزة اللوحية و`Samsung DeX`:** اختصارات لوحة المفاتيح (`G/R/S/X/Y/Z/Tab/Space/Ctrl+Z/Ctrl+Shift+Z/Delete/H`).
+- [x] **مكتبة الأصول المحلية (`Asset Browser`):** 6 أصول جاهزة (`Gold Orb`, `Obsidian`, `Oak Pillar`, `Neon Cone`, `Clay Bust`, `Pedestal`) للإدراج بنقرة واحدة.
+- [x] **لوحة تشخيص الأداء (`Profiler HUD`):** عرض `Backend`, `Objects`, `Bones`, `Tracks`, `Verts`, `Tris`, الذاكرة المقدرة (`KB`), و`Undo` مع تحذيرات ذكية.
+- [x] **توقيع APK مستمر** بنفس المفتاح الدائم (`com.blenderrs.app` — `versionCode = 11`).
 
 ---
 

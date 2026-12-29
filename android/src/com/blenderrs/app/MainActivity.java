@@ -2024,6 +2024,22 @@ public class MainActivity extends Activity {
         renderBridgeSection.addView(bridgeBtn);
         content.addView(renderBridgeSection);
 
+        // --- PHASE 16 (v2.0): ASSET BROWSER, SCRIPT ENGINE & PROFILER HUD ---
+        LinearLayout v2Section = new LinearLayout(this);
+        v2Section.setOrientation(LinearLayout.VERTICAL);
+        v2Section.addView(sectionHeader(Strings.secV2()));
+        v2Section.addView(buttonGrid(Strings.assetNames(), 3, idx ->
+                runResultAndSync(() -> NativeBridge.spawnAssetPreset(idx)), 0xFF2A3B48));
+        LinearLayout v2Row = new LinearLayout(this);
+        TextView scriptBtn = chipButton(Strings.scriptBtn(), 0xFF3A3058, Color.WHITE);
+        scriptBtn.setOnClickListener(v -> showScriptDialog());
+        TextView profBtn = chipButton(Strings.profilerBtn(), 0xFF2B463A, 0xFF9EFFCC);
+        profBtn.setOnClickListener(v -> toggleProfilerHud());
+        v2Row.addView(scriptBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        v2Row.addView(profBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        v2Section.addView(v2Row);
+        content.addView(v2Section);
+
         // --- MATERIAL ---
         content.addView(sectionHeader(Strings.secMaterial()));
         LinearLayout swatchRow1 = new LinearLayout(this);
@@ -4171,6 +4187,107 @@ public class MainActivity extends Activity {
         if (msg != null && !msg.isEmpty()) {
             Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
         }
+    }
+
+    private String lastProfilerSummary = "OpenGL ES 3.0 · Profiler ready";
+
+    private void showScriptDialog() {
+        final EditText input = new EditText(this);
+        input.setMinLines(4);
+        input.setText(NativeBridge.getScriptPreset(0));
+        input.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        input.setTypeface(Typeface.MONOSPACE);
+        new AlertDialog.Builder(this)
+                .setTitle("Safe Procedural Script (v2.0 DSL)")
+                .setView(input)
+                .setPositiveButton("Run", (d, w) -> {
+                    final String src = input.getText().toString();
+                    runResultAndSync(() -> NativeBridge.runScript(src));
+                })
+                .setNeutralButton("Forest Preset", (d, w) -> {
+                    final String src = NativeBridge.getScriptPreset(1);
+                    runResultAndSync(() -> NativeBridge.runScript(src));
+                })
+                .setNegativeButton(Strings.cancel(), null)
+                .show();
+    }
+
+    private void toggleProfilerHud() {
+        if (glView == null) return;
+        glView.queueEvent(() -> {
+            final String json = NativeBridge.getStateJson();
+            runOnUiThread(() -> {
+                try {
+                    JSONObject s = new JSONObject(json);
+                    JSONObject v2 = s.optJSONObject("v2");
+                    if (v2 != null) {
+                        lastProfilerSummary = String.format(
+                                "Backend: %s\nObjects: %d | Bones: %d | Tracks: %d\nVerts: %d | Tris: %d\nEst. RAM: %d KB | Undo: %d\nStatus: %s\n\nKeyboard (DeX/Tablet):\nG/R/S Move/Rot/Scale | X/Y/Z Axis\nTab Mode | Space Play | Ctrl+Z Undo | H Profiler",
+                                v2.optString("backend", "OpenGL ES 3.0"),
+                                v2.optInt("objects", 0),
+                                v2.optInt("bones", 0),
+                                v2.optInt("tracks", 0),
+                                v2.optInt("verts", 0),
+                                v2.optInt("tris", 0),
+                                v2.optInt("ramKb", 0),
+                                v2.optInt("undo", 0),
+                                v2.optString("warn", "OK")
+                        );
+                    }
+                } catch (Exception ignored) {}
+                new AlertDialog.Builder(this)
+                        .setTitle("Profiler HUD & Shortcuts (v2.0.0)")
+                        .setMessage(lastProfilerSummary)
+                        .setPositiveButton(Strings.close(), null)
+                        .show();
+            });
+        });
+    }
+
+    @Override
+    public boolean onKeyDown(int keyCode, android.view.KeyEvent event) {
+        if (glView != null && !(getCurrentFocus() instanceof EditText)) {
+            boolean ctrl = event.isCtrlPressed();
+            boolean shift = event.isShiftPressed();
+            switch (keyCode) {
+                case android.view.KeyEvent.KEYCODE_G:
+                    runAndSync(() -> NativeBridge.setToolMode(1));
+                    return true;
+                case android.view.KeyEvent.KEYCODE_R:
+                    runAndSync(() -> NativeBridge.setToolMode(2));
+                    return true;
+                case android.view.KeyEvent.KEYCODE_S:
+                    runAndSync(() -> NativeBridge.setToolMode(3));
+                    return true;
+                case android.view.KeyEvent.KEYCODE_X:
+                    runAndSync(() -> NativeBridge.setAxisConstraint(1));
+                    return true;
+                case android.view.KeyEvent.KEYCODE_Y:
+                    runAndSync(() -> NativeBridge.setAxisConstraint(2));
+                    return true;
+                case android.view.KeyEvent.KEYCODE_Z:
+                    if (ctrl) {
+                        if (shift) runAndSync(NativeBridge::redo);
+                        else runAndSync(NativeBridge::undo);
+                    } else {
+                        runAndSync(() -> NativeBridge.setAxisConstraint(3));
+                    }
+                    return true;
+                case android.view.KeyEvent.KEYCODE_TAB:
+                    runResultAndSync(() -> NativeBridge.setInteractionMode((curMode + 1) % 5));
+                    return true;
+                case android.view.KeyEvent.KEYCODE_SPACE:
+                    if (tlPlayBtn != null) tlPlayBtn.performClick();
+                    return true;
+                case android.view.KeyEvent.KEYCODE_H:
+                    toggleProfilerHud();
+                    return true;
+                case android.view.KeyEvent.KEYCODE_FORWARD_DEL:
+                    runResultAndSync(() -> NativeBridge.editAction(6));
+                    return true;
+            }
+        }
+        return super.onKeyDown(keyCode, event);
     }
 
     private interface IntCallback {
