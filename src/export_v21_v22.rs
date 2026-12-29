@@ -545,6 +545,24 @@ pub fn export_png_sequence_zip(
     build_stored_zip(&files)
 }
 
+/// v5.1.0: Exports a Unity/Unreal/Godot-ready PBR asset bundle `.zip` containing
+/// `model.glb` (with skins & animations), `material_info.json`, and `shader_es3.frag`.
+pub fn export_pbr_bundle_zip(engine: &Engine) -> Vec<u8> {
+    let glb = export_animated_skinned_glb(engine);
+    let glsl = engine.shader_graph_glsl();
+    let mat_json = format!(
+        "{{\"app\":\"Blender RS\",\"version\":\"5.1.0\",\"objects\":{},\"shader\":\"{}\",\"pbr\":true}}\n",
+        engine.scene.objects.len(),
+        engine.shader_graph.name
+    );
+    let files = vec![
+        ("model.glb".to_string(), glb),
+        ("material_info.json".to_string(), mat_json.into_bytes()),
+        ("shader_es3.frag".to_string(), glsl.into_bytes()),
+    ];
+    build_stored_zip(&files)
+}
+
 // =====================================================================
 // Two-way Blender Desktop Bridge `/render` (returns PNG bytes!)
 // =====================================================================

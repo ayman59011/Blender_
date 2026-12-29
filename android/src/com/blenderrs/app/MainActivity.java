@@ -2207,6 +2207,18 @@ public class MainActivity extends Activity {
             }
         }, 0xFF423828));
 
+        simProcSection.addView(smallLabel(Strings.t("GeoNodes Presets (v5.0)", "قوالب العقد الهندسية (v5.0)")));
+        String[] gnNames = {
+                Strings.t("Forest", "غابة"),
+                Strings.t("Spiral", "حلزوني"),
+                Strings.t("Crystal", "كريستال"),
+                Strings.t("Canyon", "وادي")
+        };
+        simProcSection.addView(buttonGrid(gnNames, 4, idx -> {
+            final int p = idx;
+            runResultAndSync(() -> NativeBridge.runGeoNodesPreset(p));
+        }, 0xFF2B463C));
+
         wsSimProc = simProcSection;
         content.addView(simProcSection);
 
@@ -2248,6 +2260,18 @@ public class MainActivity extends Activity {
                 0xFF2D4C46, 0xFF9EFFCC);
         ttBtn.setOnClickListener(v -> runResultAndSync(() -> NativeBridge.bakeTurntableKeyframes(60)));
         renderBridgeSection.addView(ttBtn);
+
+        TextView pbrZipBtn = fullWidthButton(
+                Strings.t("Export PBR Bundle ZIP (Unity/Unreal · v5.1)", "تصدير حزمة PBR مضغوطة ZIP (v5.1)"),
+                0xFF3E355A, Color.WHITE);
+        pbrZipBtn.setOnClickListener(v -> {
+            toast(Strings.t("Packing PBR Bundle ZIP...", "جارٍ تجهيز حزمة PBR ZIP..."));
+            glView.queueEvent(() -> {
+                final byte[] zip = NativeBridge.exportPbrBundleZip();
+                runOnUiThread(() -> showSaveOrShareDialog("blender_rs_pbr_bundle.zip", "application/zip", zip));
+            });
+        });
+        renderBridgeSection.addView(pbrZipBtn);
 
         wsRenderBridge = renderBridgeSection;
         content.addView(renderBridgeSection);
@@ -4914,7 +4938,7 @@ public class MainActivity extends Activity {
         card.addView(title);
 
         TextView sub = new TextView(this);
-        sub.setText(Strings.t("Pure Rust 3D Editor · v4.9.0", "محرر ثلاثي الأبعاد بـ Rust · v4.9.0"));
+        sub.setText(Strings.t("Pure Rust 3D Editor · v5.1.0", "محرر ثلاثي الأبعاد بـ Rust · v5.1.0"));
         sub.setTextColor(COL_MUTED);
         sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         sub.setPadding(0, dp(4), 0, dp(18));
@@ -5235,7 +5259,7 @@ public class MainActivity extends Activity {
         box.addView(themeRow);
 
         new AlertDialog.Builder(this)
-                .setTitle(Strings.t("Settings (v4.9.0)", "الإعدادات (v4.9.0)"))
+                .setTitle(Strings.t("Settings (v5.1.0)", "الإعدادات (v5.1.0)"))
                 .setView(box)
                 .setPositiveButton(Strings.t("AR / EN", "تبديل اللغة"), (d, w) -> {
                     Strings.toggle(this);
@@ -5261,7 +5285,7 @@ public class MainActivity extends Activity {
         glView.queueEvent(() -> {
             final String info = NativeBridge.probeVulkanCaps();
             runOnUiThread(() -> new AlertDialog.Builder(this)
-                    .setTitle(Strings.t("Vulkan & Compute Hardware (v4.9.0)", "عتاد Vulkan والحوسبة (v4.9.0)"))
+                    .setTitle(Strings.t("Vulkan & Compute Hardware (v5.1.0)", "عتاد Vulkan والحوسبة (v5.1.0)"))
                     .setMessage(info + "\n\n" + Strings.t(
                             "Viewport rasterization stays on OpenGL ES 3.0 for universal stability. All 3 embedded SPIR-V compute kernels (SculptSmooth, PhysicsBurst, RenderVertexAO) execute on Vulkan GPU compute when available, with automatic multi-core Rust CPU fallback.",
                             "يبقى تصيير المشهد على OpenGL ES 3.0 لأقصى استقرار. تعمل الآن جميع نوى SPIR-V الثلاث (التنعيم، الفيزياء، و AO) عبر Vulkan GPU Compute عند توفره، مع تراجع تلقائي لخيوط Rust على المعالج."))
@@ -5277,7 +5301,7 @@ public class MainActivity extends Activity {
         glView.queueEvent(() -> {
             final String report = NativeBridge.runComputeBenchmark();
             runOnUiThread(() -> new AlertDialog.Builder(this)
-                    .setTitle(Strings.t("Compute Benchmark (v4.9.0)", "نتيجة قياس السرعة (v4.9.0)"))
+                    .setTitle(Strings.t("Compute Benchmark (v5.1.0)", "نتيجة قياس السرعة (v5.1.0)"))
                     .setMessage(report)
                     .setPositiveButton(Strings.close(), null)
                     .show());

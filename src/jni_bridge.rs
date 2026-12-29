@@ -161,7 +161,7 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_onSurfaceCreated(
         match Renderer::new() {
             Ok(r) => {
                 app.renderer = Some(r);
-                log_info("Rust Renderer v4.9.0 ready");
+                log_info("Rust Renderer v5.1.0 ready");
             }
             Err(e) => {
                 log_error(&format!("Renderer init error: {e}"));
@@ -2766,4 +2766,28 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_bakeTurntableKeyframe
         result_to_msg(&mut app.engine, r)
     });
     unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_runGeoNodesPreset(
+    env: JNIEnv,
+    _cls: JClass,
+    preset: JInt,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let r = app.engine.run_geonodes_preset(preset);
+        result_to_msg(&mut app.engine, r)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_exportPbrBundleZip(
+    env: JNIEnv,
+    _cls: JClass,
+) -> JByteArray {
+    let bytes = with_app(Vec::new(), |app| {
+        crate::export_v21_v22::export_pbr_bundle_zip(&app.engine)
+    });
+    unsafe { new_jbyte_array(env, &bytes) }
 }

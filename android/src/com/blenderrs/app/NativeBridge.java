@@ -264,6 +264,10 @@ public final class NativeBridge {
     public static native String clearNlaClips();
     public static native String bakeTurntableKeyframes(int frames);
 
+    // v5.0.0 & v5.1.0: GeoNodes Core Presets & PBR Bundle ZIP Export
+    public static native String runGeoNodesPreset(int preset);
+    public static native byte[] exportPbrBundleZip();
+
     public static native void undo();
     public static native void redo();
     public static native void onTrimMemory(int level);

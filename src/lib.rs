@@ -1681,4 +1681,23 @@ mod tests {
         let clr = eng.clear_nla_clips().expect("clear clips");
         assert!(clr.contains("Cleared 1"), "{clr}");
     }
+
+    #[test]
+    fn test_v50_v51_geonodes_presets_and_pbr_bundle() {
+        use crate::engine::Engine;
+        use crate::export_v21_v22::export_pbr_bundle_zip;
+
+        let mut eng = Engine::default();
+        // 1. v5.0 GeoNodes Core presets (Forest, Spiral, Crystal, Canyon)
+        for p in 0..=3 {
+            let msg = eng.run_geonodes_preset(p).expect("geonodes preset");
+            assert!(msg.contains("GeoNodes:"), "{msg}");
+        }
+        assert!(eng.scene.objects.len() > 20);
+
+        // 2. v5.1 PBR Bundle ZIP export (model.glb + material_info.json + shader_es3.frag)
+        let zip = export_pbr_bundle_zip(&eng);
+        assert!(zip.len() > 100);
+        assert_eq!(&zip[0..4], &[0x50, 0x4b, 0x03, 0x04], "valid ZIP header");
+    }
 }

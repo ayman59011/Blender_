@@ -205,6 +205,97 @@ impl Engine {
         Ok(msg)
     }
 
+    /// v5.0.0: Runs curated Geometry Nodes procedural graph presets:
+    /// `0 = Forest Patch`, `1 = Spiral Tower`, `2 = Crystal Cluster`, `3 = Stepped Canyon`.
+    pub fn run_geonodes_preset(&mut self, preset: i32) -> Result<String, String> {
+        let origin = self.cursor_pos;
+        self.scene.push_undo();
+        let label = match preset {
+            0 => {
+                // Forest Patch: FBM ground + 8 cone trees
+                let ground = generate_terrain_mesh(8.0, 14, 0.25, 0.9, 3, 42);
+                let gid = self.scene.add_object_no_undo("GN_ForestGround", ground);
+                if let Some(o) = self.scene.find_mut(gid) {
+                    o.transform.position = origin;
+                    o.material.base_color = [0.22, 0.42, 0.18];
+                }
+                for i in 0..8 {
+                    let a = (i as f32 / 8.0) * std::f32::consts::TAU;
+                    let r = 1.4 + ((i % 3) as f32) * 0.75;
+                    let h = 1.2 + ((i * 7) % 5) as f32 * 0.22;
+                    let mut cone = crate::mesh::Mesh::cone(0.38, h, 10);
+                    cone.compute_flat_normals();
+                    cone.rebuild_wire_indices();
+                    cone.compute_outline_normals();
+                    let tid = self.scene.add_object_no_undo(&format!("GN_Tree.{}", i + 1), cone);
+                    if let Some(o) = self.scene.find_mut(tid) {
+                        o.transform.position = origin + Vec3::new(a.cos() * r, h * 0.5, a.sin() * r);
+                        o.material.base_color = [0.16, 0.52, 0.24];
+                    }
+                }
+                "GeoNodes: Forest Patch (9 objs)"
+            }
+            1 => {
+                // Spiral Tower: 10 stepped blocks spiraling upward
+                for i in 0..10 {
+                    let t = i as f32;
+                    let a = t * 0.62;
+                    let r = 1.1;
+                    let mut b = crate::mesh::Mesh::cube(0.55);
+                    b.rebuild_wire_indices();
+                    b.compute_outline_normals();
+                    let bid = self.scene.add_object_no_undo(&format!("GN_Step.{}", i + 1), b);
+                    if let Some(o) = self.scene.find_mut(bid) {
+                        o.transform.position = origin + Vec3::new(a.cos() * r, t * 0.42, a.sin() * r);
+                        o.transform.rotation = Vec3::new(0.0, -a, 0.0);
+                        o.transform.scale = Vec3::new(1.4, 0.45, 0.7);
+                        o.material.base_color = [0.78, 0.74, 0.68];
+                    }
+                }
+                "GeoNodes: Spiral Tower (10 steps)"
+            }
+            2 => {
+                // Crystal Cluster: 6 angled crystal shards
+                for i in 0..6 {
+                    let a = (i as f32 / 6.0) * std::f32::consts::TAU;
+                    let h = 1.1 + (i % 3) as f32 * 0.5;
+                    let mut shard = crate::mesh::Mesh::cone(0.28, h, 6);
+                    shard.compute_flat_normals();
+                    shard.rebuild_wire_indices();
+                    shard.compute_outline_normals();
+                    let sid = self.scene.add_object_no_undo(&format!("GN_Crystal.{}", i + 1), shard);
+                    if let Some(o) = self.scene.find_mut(sid) {
+                        o.transform.position = origin + Vec3::new(a.cos() * 0.35, h * 0.42, a.sin() * 0.35);
+                        o.transform.rotation = Vec3::new(a.sin() * 0.32, a, -a.cos() * 0.32);
+                        o.material.base_color = [0.22, 0.85, 0.98];
+                        o.material.roughness = 0.14;
+                    }
+                }
+                "GeoNodes: Crystal Cluster (6 shards)"
+            }
+            _ => {
+                // Stepped Canyon: terraced FBM terrain
+                let mut m = generate_terrain_mesh(10.0, 20, 0.22, 2.8, 4, 99);
+                for v in &mut m.vertices {
+                    v.pos[1] = (v.pos[1] * 2.5).round() / 2.5;
+                }
+                m.compute_flat_normals();
+                m.rebuild_wire_indices();
+                m.compute_outline_normals();
+                let cid = self.scene.add_object_no_undo("GN_Canyon", m);
+                if let Some(o) = self.scene.find_mut(cid) {
+                    o.transform.position = origin;
+                    o.material.base_color = [0.72, 0.46, 0.28];
+                }
+                "GeoNodes: Stepped Canyon"
+            }
+        };
+        self.status_message = label.to_string();
+        self.bump_overlay();
+        self.mark_dirty();
+        Ok(label.to_string())
+    }
+
     pub fn step_rigid_bodies(&mut self, dt: f32) -> usize {
         let dt = dt.clamp(0.005, 0.05);
         let g = self.sim.gravity;
