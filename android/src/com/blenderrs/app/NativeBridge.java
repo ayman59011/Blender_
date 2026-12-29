@@ -240,6 +240,9 @@ public final class NativeBridge {
     public static native String addBoneConstraint(int kind, float influence);
     public static native String clearBoneConstraints();
 
+    // v4.1.0: Lighting Rig Presets
+    public static native String applyLightingRig(int preset);
+
     public static native void undo();
     public static native void redo();
     public static native void onTrimMemory(int level);

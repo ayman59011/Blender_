@@ -496,6 +496,8 @@ public class MainActivity extends Activity {
     private void writeAutosaveAtomic(File dir, byte[] data) {
         File tmp = new File(dir, "autosave.brs.tmp");
         File dst = new File(dir, "autosave.brs");
+        File bak1 = new File(dir, "autosave_1.brs");
+        File bak2 = new File(dir, "autosave_2.brs");
         try (FileOutputStream fos = new FileOutputStream(tmp)) {
             fos.write(data);
             fos.flush();
@@ -503,6 +505,10 @@ public class MainActivity extends Activity {
             return;
         }
         if (tmp.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            if (bak1.exists()) bak1.renameTo(bak2);
+            //noinspection ResultOfMethodCallIgnored
+            if (dst.exists()) dst.renameTo(bak1);
             //noinspection ResultOfMethodCallIgnored
             tmp.renameTo(dst);
         }
@@ -1826,6 +1832,18 @@ public class MainActivity extends Activity {
         fxRow.addView(ssaoBox, rowLp(1f));
         fxRow.addView(fxaaBox, rowLp(1f));
         lightsEnvSection.addView(fxRow);
+
+        lightsEnvSection.addView(smallLabel(Strings.t("Lighting Rigs (v4.1)", "قوالب الإضاءة (v4.1)")));
+        String[] rigNames = {
+                Strings.t("Studio", "استوديو"),
+                Strings.t("Sun", "شمس"),
+                Strings.t("Rim", "درامي"),
+                Strings.t("Sunset", "غروب")
+        };
+        lightsEnvSection.addView(buttonGrid(rigNames, 4, idx -> {
+            final int preset = idx;
+            runResultAndSync(() -> NativeBridge.applyLightingRig(preset));
+        }, 0xFF3E3524));
 
         content.addView(lightsEnvSection);
 
@@ -4804,7 +4822,7 @@ public class MainActivity extends Activity {
         card.addView(title);
 
         TextView sub = new TextView(this);
-        sub.setText(Strings.t("Pure Rust 3D Editor · v3.9.0", "محرر ثلاثي الأبعاد بـ Rust · v3.9.0"));
+        sub.setText(Strings.t("Pure Rust 3D Editor · v4.1.0", "محرر ثلاثي الأبعاد بـ Rust · v4.1.0"));
         sub.setTextColor(COL_MUTED);
         sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         sub.setPadding(0, dp(4), 0, dp(18));
@@ -5105,8 +5123,27 @@ public class MainActivity extends Activity {
         }
         box.addView(undoRow);
 
+        box.addView(smallLabel(Strings.t("UI Theme (v4.0)", "سمة الواجهة (v4.0)")));
+        LinearLayout themeRow = new LinearLayout(this);
+        String[] thNames = {
+                Strings.t("Dark", "داكن"),
+                Strings.t("Midnight", "منتصف الليل"),
+                Strings.t("Slate", "رمادي أزرق")
+        };
+        for (int i = 0; i < 3; i++) {
+            final int tid = i;
+            TextView tb = chipButton(thNames[i], COL_BTN, Color.WHITE);
+            tb.setOnClickListener(v -> {
+                getSharedPreferences("bmrs_prefs", MODE_PRIVATE).edit().putInt("ui_theme", tid).apply();
+                applyUiTheme(tid);
+                toast(thNames[tid]);
+            });
+            themeRow.addView(tb, rowLp(1f));
+        }
+        box.addView(themeRow);
+
         new AlertDialog.Builder(this)
-                .setTitle(Strings.t("Settings (v3.9.0)", "الإعدادات (v3.9.0)"))
+                .setTitle(Strings.t("Settings (v4.1.0)", "الإعدادات (v4.1.0)"))
                 .setView(box)
                 .setPositiveButton(Strings.t("AR / EN", "تبديل اللغة"), (d, w) -> {
                     Strings.toggle(this);
@@ -5116,11 +5153,23 @@ public class MainActivity extends Activity {
                 .show();
     }
 
+    private void applyUiTheme(int tid) {
+        int bg, border;
+        if (tid == 1) {
+            bg = 0xE60D111A; border = 0xFF2B3B55; // Midnight
+        } else if (tid == 2) {
+            bg = 0xE626323E; border = 0xFF4C6478; // Slate
+        } else {
+            bg = COL_PANEL; border = COL_PANEL_BORDER; // Dark Blender
+        }
+        if (rightDrawer != null) rightDrawer.setBackground(roundBox(bg, dp(12), border));
+    }
+
     private void showVulkanInfoDialog() {
         glView.queueEvent(() -> {
             final String info = NativeBridge.probeVulkanCaps();
             runOnUiThread(() -> new AlertDialog.Builder(this)
-                    .setTitle(Strings.t("Vulkan & Compute Hardware (v3.9.0)", "عتاد Vulkan والحوسبة (v3.9.0)"))
+                    .setTitle(Strings.t("Vulkan & Compute Hardware (v4.1.0)", "عتاد Vulkan والحوسبة (v4.1.0)"))
                     .setMessage(info + "\n\n" + Strings.t(
                             "Viewport rasterization stays on OpenGL ES 3.0 for universal stability. All 3 embedded SPIR-V compute kernels (SculptSmooth, PhysicsBurst, RenderVertexAO) execute on Vulkan GPU compute when available, with automatic multi-core Rust CPU fallback.",
                             "يبقى تصيير المشهد على OpenGL ES 3.0 لأقصى استقرار. تعمل الآن جميع نوى SPIR-V الثلاث (التنعيم، الفيزياء، و AO) عبر Vulkan GPU Compute عند توفره، مع تراجع تلقائي لخيوط Rust على المعالج."))
@@ -5136,7 +5185,7 @@ public class MainActivity extends Activity {
         glView.queueEvent(() -> {
             final String report = NativeBridge.runComputeBenchmark();
             runOnUiThread(() -> new AlertDialog.Builder(this)
-                    .setTitle(Strings.t("Compute Benchmark (v3.9.0)", "نتيجة قياس السرعة (v3.9.0)"))
+                    .setTitle(Strings.t("Compute Benchmark (v4.1.0)", "نتيجة قياس السرعة (v4.1.0)"))
                     .setMessage(report)
                     .setPositiveButton(Strings.close(), null)
                     .show());

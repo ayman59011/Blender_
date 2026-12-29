@@ -350,4 +350,72 @@ impl Engine {
         ];
         self.mark_dirty();
     }
+
+    /// v4.1.0: Applies a curated 1-tap studio/outdoor lighting rig preset.
+    /// `0 = Studio 3-Point`, `1 = Outdoor Sun`, `2 = Dramatic Rim`, `3 = Warm Sunset`.
+    pub fn apply_lighting_rig(&mut self, preset: i32) -> Result<String, String> {
+        self.scene.push_undo();
+        let name = match preset {
+            0 => {
+                // Studio 3-Point: warm key + cool fill + rim
+                self.env.pp.shadow_enabled = true;
+                self.env.pp.exposure = 1.12;
+                self.env.sky.exposure = 1.0;
+                self.env.sky.sun_elevation_deg = 42.0;
+                self.env.sky.sun_azimuth_deg = 38.0;
+                self.env.pp.bloom_enabled = true;
+                self.env.pp.bloom_strength = 0.22;
+                self.env.pp.ssao_enabled = true;
+                self.env.pp.ssao_strength = 0.45;
+                self.env.pp.color_balance = [1.02, 1.00, 0.99];
+                "Studio 3-Point"
+            }
+            1 => {
+                // Outdoor Sun: bright daylight sky
+                self.env.pp.shadow_enabled = true;
+                self.env.pp.exposure = 1.25;
+                self.env.sky.exposure = 1.35;
+                self.env.sky.sun_elevation_deg = 58.0;
+                self.env.sky.sun_azimuth_deg = 120.0;
+                self.env.pp.bloom_enabled = true;
+                self.env.pp.bloom_strength = 0.18;
+                self.env.pp.ssao_enabled = true;
+                self.env.pp.ssao_strength = 0.35;
+                self.env.pp.color_balance = [1.04, 1.02, 0.96];
+                "Outdoor Sun"
+            }
+            2 => {
+                // Dramatic Rim: moody contrast
+                self.env.pp.shadow_enabled = true;
+                self.env.pp.exposure = 0.92;
+                self.env.sky.exposure = 0.65;
+                self.env.sky.sun_elevation_deg = 22.0;
+                self.env.sky.sun_azimuth_deg = 215.0;
+                self.env.pp.bloom_enabled = true;
+                self.env.pp.bloom_strength = 0.45;
+                self.env.pp.ssao_enabled = true;
+                self.env.pp.ssao_strength = 0.72;
+                self.env.pp.color_balance = [0.96, 1.00, 1.08];
+                "Dramatic Rim"
+            }
+            _ => {
+                // Warm Sunset
+                self.env.pp.shadow_enabled = true;
+                self.env.pp.exposure = 1.08;
+                self.env.sky.exposure = 1.15;
+                self.env.sky.sun_elevation_deg = 14.0;
+                self.env.sky.sun_azimuth_deg = 265.0;
+                self.env.pp.bloom_enabled = true;
+                self.env.pp.bloom_strength = 0.38;
+                self.env.pp.ssao_enabled = true;
+                self.env.pp.ssao_strength = 0.40;
+                self.env.pp.color_balance = [1.14, 0.98, 0.88];
+                "Warm Sunset"
+            }
+        };
+        let msg = format!("Lighting rig: {name}");
+        self.status_message = msg.clone();
+        self.mark_dirty();
+        Ok(msg)
+    }
 }

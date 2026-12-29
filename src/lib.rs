@@ -1568,4 +1568,21 @@ mod tests {
         let clr = eng.clear_bone_constraints().expect("clear constraints");
         assert!(clr.contains("Cleared 5"), "{clr}");
     }
+
+    #[test]
+    fn test_v40_v41_lighting_rigs_and_remesh() {
+        use crate::engine::Engine;
+
+        let mut eng = Engine::default();
+        // 1. v4.0 Voxel Remesh check
+        let rm = eng.sculpt_voxel_remesh(12).expect("voxel remesh");
+        assert!(!rm.is_empty());
+
+        // 2. v4.1 1-tap Lighting Rig presets
+        for p in 0..=3 {
+            let msg = eng.apply_lighting_rig(p).expect("lighting rig");
+            assert!(msg.contains("Lighting rig:"), "{msg}");
+        }
+        assert!(eng.env.sky.sun_elevation_deg < 20.0); // Sunset preset last
+    }
 }
