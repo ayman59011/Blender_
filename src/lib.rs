@@ -1767,10 +1767,26 @@ mod tests {
         }
         assert!(eng.env.pp.vignette_strength > 0.5); // Noir preset last
 
-        // 2. v5.9 Studio Diagnostics report
+        // 2. v6.0 Studio Diagnostics report
         let rep = eng.studio_diagnostics_report();
-        assert!(rep.contains("v5.9.0 Diagnostics"), "{rep}");
+        assert!(rep.contains("v6.0.0 Diagnostics"), "{rep}");
         assert!(rep.contains("Geometry:"), "{rep}");
         assert!(rep.contains("SPIR-V:"), "{rep}");
+    }
+
+    #[test]
+    fn test_v60_desktop_bridge_v2_and_bpy() {
+        use crate::engine::Engine;
+
+        let eng = Engine::default();
+        let json = eng.export_desktop_bridge_v2_json();
+        assert!(json.contains("\"bridgeVersion\": \"2.0\""), "{json}");
+        assert!(json.contains("\"appVersion\": \"6.0.0\""), "{json}");
+        assert!(json.contains("\"objects\":"), "{json}");
+
+        let py = eng.export_blender_sync_py();
+        assert!(py.contains("import bpy"), "{py}");
+        assert!(py.contains("BlenderRS_v6_Sync"), "{py}");
+        assert!(py.contains("Principled BSDF"), "{py}");
     }
 }

@@ -285,6 +285,10 @@ public final class NativeBridge {
     public static native String setCinematicPreset(int preset);
     public static native String getStudioDiagnostics();
 
+    // v6.0.0: Desktop Bridge v2 Live-Sync & Blender bpy Export
+    public static native String exportDesktopBridgeV2Json();
+    public static native String exportBlenderSyncPy();
+
     public static native void undo();
     public static native void redo();
     public static native void onTrimMemory(int level);

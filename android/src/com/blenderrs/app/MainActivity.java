@@ -2436,7 +2436,7 @@ public class MainActivity extends Activity {
         v2Section.addView(benchBtn);
 
         TextView diagBtn = fullWidthButton(
-                Strings.t("Studio Diagnostics (v5.9)", "تقرير تشخيص الاستوديو (v5.9)"),
+                Strings.t("Studio Diagnostics (v6.0)", "تقرير تشخيص الاستوديو (v6.0)"),
                 0xFF2B463A, 0xFF9EFFCC);
         diagBtn.setOnClickListener(v -> glView.queueEvent(() -> {
             final String report = NativeBridge.getStudioDiagnostics();
@@ -2449,13 +2449,40 @@ public class MainActivity extends Activity {
                 tv.setTextIsSelectable(true);
                 tv.setPadding(dp(12), dp(12), dp(12), dp(12));
                 new AlertDialog.Builder(this)
-                        .setTitle(Strings.t("Studio Diagnostics (v5.9.0)", "تشخيص الاستوديو (v5.9.0)"))
+                        .setTitle(Strings.t("Studio Diagnostics (v6.0.0)", "تشخيص الاستوديو (v6.0.0)"))
                         .setView(tv)
                         .setPositiveButton(Strings.close(), null)
                         .show();
             });
         }));
         v2Section.addView(diagBtn);
+
+        v2Section.addView(sectionHeader(Strings.t("DESKTOP BRIDGE v2 (v6.0)", "جسر سطح المكتب v2 (v6.0)")));
+        LinearLayout bridgeV2Row = new LinearLayout(this);
+        bridgeV2Row.setOrientation(LinearLayout.HORIZONTAL);
+        TextView bridgeJsonBtn = chipButton(
+                Strings.t("Bridge v2 JSON", "تصدير JSON v2"), 0xFF2D4652, COL_CYAN);
+        bridgeJsonBtn.setOnClickListener(v -> {
+            toast(Strings.t("Generating Desktop Bridge v2 JSON...", "جارٍ إنشاء ملف جسر سطح المكتب v2..."));
+            glView.queueEvent(() -> {
+                final String json = NativeBridge.exportDesktopBridgeV2Json();
+                runOnUiThread(() -> showSaveOrShareDialog("DesktopBridge_v2.json", "application/json",
+                        json.getBytes(StandardCharsets.UTF_8)));
+            });
+        });
+        TextView bridgePyBtn = chipButton(
+                Strings.t("Blender .py Sync", "سكربت Blender .py"), 0xFF4C3A26, COL_ORANGE);
+        bridgePyBtn.setOnClickListener(v -> {
+            toast(Strings.t("Generating Blender Python sync script...", "جارٍ إنشاء سكربت مزامنة Blender..."));
+            glView.queueEvent(() -> {
+                final String py = NativeBridge.exportBlenderSyncPy();
+                runOnUiThread(() -> showSaveOrShareDialog("SyncToBlender.py", "text/plain",
+                        py.getBytes(StandardCharsets.UTF_8)));
+            });
+        });
+        bridgeV2Row.addView(bridgeJsonBtn, rowLp(1f));
+        bridgeV2Row.addView(bridgePyBtn, rowLp(1f));
+        v2Section.addView(bridgeV2Row);
 
         wsV2Section = v2Section;
         content.addView(v2Section);
@@ -5058,7 +5085,7 @@ public class MainActivity extends Activity {
         card.addView(title);
 
         TextView sub = new TextView(this);
-        sub.setText(Strings.t("Pure Rust 3D Editor · v5.9.0", "محرر ثلاثي الأبعاد بـ Rust · v5.9.0"));
+        sub.setText(Strings.t("Pure Rust 3D Editor · v6.0.0", "محرر ثلاثي الأبعاد بـ Rust · v6.0.0"));
         sub.setTextColor(COL_MUTED);
         sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         sub.setPadding(0, dp(4), 0, dp(18));
@@ -5379,7 +5406,7 @@ public class MainActivity extends Activity {
         box.addView(themeRow);
 
         new AlertDialog.Builder(this)
-                .setTitle(Strings.t("Settings (v5.9.0)", "الإعدادات (v5.9.0)"))
+                .setTitle(Strings.t("Settings (v6.0.0)", "الإعدادات (v6.0.0)"))
                 .setView(box)
                 .setPositiveButton(Strings.t("AR / EN", "تبديل اللغة"), (d, w) -> {
                     Strings.toggle(this);
@@ -5405,7 +5432,7 @@ public class MainActivity extends Activity {
         glView.queueEvent(() -> {
             final String info = NativeBridge.probeVulkanCaps();
             runOnUiThread(() -> new AlertDialog.Builder(this)
-                    .setTitle(Strings.t("Vulkan & Compute Hardware (v5.9.0)", "عتاد Vulkan والحوسبة (v5.9.0)"))
+                    .setTitle(Strings.t("Vulkan & Compute Hardware (v6.0.0)", "عتاد Vulkan والحوسبة (v6.0.0)"))
                     .setMessage(info + "\n\n" + Strings.t(
                             "Viewport rasterization stays on OpenGL ES 3.0 for universal stability. All 3 embedded SPIR-V compute kernels (SculptSmooth, PhysicsBurst, RenderVertexAO) execute on Vulkan GPU compute when available, with automatic multi-core Rust CPU fallback.",
                             "يبقى تصيير المشهد على OpenGL ES 3.0 لأقصى استقرار. تعمل الآن جميع نوى SPIR-V الثلاث (التنعيم، الفيزياء، و AO) عبر Vulkan GPU Compute عند توفره، مع تراجع تلقائي لخيوط Rust على المعالج."))
@@ -5421,7 +5448,7 @@ public class MainActivity extends Activity {
         glView.queueEvent(() -> {
             final String report = NativeBridge.runComputeBenchmark();
             runOnUiThread(() -> new AlertDialog.Builder(this)
-                    .setTitle(Strings.t("Compute Benchmark (v5.9.0)", "نتيجة قياس السرعة (v5.9.0)"))
+                    .setTitle(Strings.t("Compute Benchmark (v6.0.0)", "نتيجة قياس السرعة (v6.0.0)"))
                     .setMessage(report)
                     .setPositiveButton(Strings.close(), null)
                     .show());

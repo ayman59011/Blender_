@@ -161,7 +161,7 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_onSurfaceCreated(
         match Renderer::new() {
             Ok(r) => {
                 app.renderer = Some(r);
-                log_info("Rust Renderer v5.9.0 ready");
+                log_info("Rust Renderer v6.0.0 ready");
             }
             Err(e) => {
                 log_error(&format!("Renderer init error: {e}"));
@@ -2898,6 +2898,28 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_getStudioDiagnostics(
 ) -> JString {
     let msg = with_app("ERR:Panic".to_string(), |app| {
         app.engine.studio_diagnostics_report()
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_exportDesktopBridgeV2Json(
+    env: JNIEnv,
+    _cls: JClass,
+) -> JString {
+    let msg = with_app("{}".to_string(), |app| {
+        app.engine.export_desktop_bridge_v2_json()
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_exportBlenderSyncPy(
+    env: JNIEnv,
+    _cls: JClass,
+) -> JString {
+    let msg = with_app("# error\n".to_string(), |app| {
+        app.engine.export_blender_sync_py()
     });
     unsafe { new_jstring(env, &msg) }
 }
