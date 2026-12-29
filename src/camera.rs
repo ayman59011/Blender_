@@ -57,6 +57,22 @@ impl Default for OrbitCamera {
 }
 
 impl OrbitCamera {
+    pub fn clone_for_split(&self) -> Self {
+        Self {
+            target: self.target,
+            yaw: self.yaw,
+            pitch: self.pitch,
+            distance: self.distance,
+            fovy_deg: self.fovy_deg,
+            ortho: self.ortho,
+            up_axis: self.up_axis,
+            near: self.near,
+            far: self.far,
+            width: self.width,
+            height: self.height,
+        }
+    }
+
     #[inline]
     pub fn world_up(&self) -> Vec3 {
         self.up_axis.world_up()

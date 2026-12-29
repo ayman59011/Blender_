@@ -215,6 +215,12 @@ public final class NativeBridge {
     public static native String scatterGpuInstanced(int count, float radius, int seed);
     public static native byte[] bridgeRequestRender(String hostPort);
 
+    // v2.3.0: Persistent User Asset Library, Undo Cap & Split View Preview
+    public static native byte[] exportActiveAssetBytes();
+    public static native String importAssetBytes(byte[] data);
+    public static native void setUndoCap(int maxKeep);
+    public static native byte[] renderSplitViewPng(int viewPreset, int width, int height);
+
     public static native void undo();
     public static native void redo();
     public static native void onTrimMemory(int level);

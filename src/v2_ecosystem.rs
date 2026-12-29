@@ -275,4 +275,170 @@ impl Engine {
             p.warning
         )
     }
+
+    // =================================================================
+    // 5. v2.3.0 Persistent User Asset Library (`BAST` v1 binary format)
+    // =================================================================
+
+    pub fn export_active_asset_bytes(&self) -> Result<Vec<u8>, String> {
+        let obj = self.scene.selected().ok_or("Select an object to save as asset")?;
+        let mut out = Vec::new();
+        out.extend_from_slice(b"BAST");
+        out.extend_from_slice(&1u16.to_le_bytes()); // version 1
+        let nb = obj.name.as_bytes();
+        out.extend_from_slice(&(nb.len() as u32).to_le_bytes());
+        out.extend_from_slice(nb);
+        out.push(u8::from(obj.mesh.smooth_shaded));
+        for &c in &obj.material.base_color { out.extend_from_slice(&c.to_le_bytes()); }
+        out.extend_from_slice(&obj.material.metallic.to_le_bytes());
+        out.extend_from_slice(&obj.material.roughness.to_le_bytes());
+        for &e in &obj.material.emission { out.extend_from_slice(&e.to_le_bytes()); }
+        out.extend_from_slice(&obj.material.emission_strength.to_le_bytes());
+        for v in [obj.transform.scale.x, obj.transform.scale.y, obj.transform.scale.z] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        out.extend_from_slice(&(obj.mesh.vertices.len() as u32).to_le_bytes());
+        for v in &obj.mesh.vertices {
+            for &x in &v.pos { out.extend_from_slice(&x.to_le_bytes()); }
+            for &x in &v.normal { out.extend_from_slice(&x.to_le_bytes()); }
+            for &x in &v.uv { out.extend_from_slice(&x.to_le_bytes()); }
+        }
+        out.extend_from_slice(&(obj.mesh.indices.len() as u32).to_le_bytes());
+        for &idx in &obj.mesh.indices {
+            out.extend_from_slice(&idx.to_le_bytes());
+        }
+        Ok(out)
+    }
+
+    pub fn import_asset_bytes(&mut self, bytes: &[u8]) -> Result<String, String> {
+        if bytes.len() < 14 || &bytes[0..4] != b"BAST" {
+            return Err("Invalid user asset file".to_string());
+        }
+        let mut pos = 6usize;
+        let read_u32 = |pos: &mut usize| -> Result<u32, String> {
+            let end = pos.checked_add(4).ok_or("Asset overflow")?;
+            if end > bytes.len() { return Err("Unexpected EOF in asset".to_string()); }
+            let v = u32::from_le_bytes([bytes[*pos], bytes[*pos + 1], bytes[*pos + 2], bytes[*pos + 3]]);
+            *pos = end;
+            Ok(v)
+        };
+        let read_f32 = |pos: &mut usize| -> Result<f32, String> {
+            Ok(f32::from_bits(read_u32(pos)?))
+        };
+        let nlen = read_u32(&mut pos)? as usize;
+        if nlen > 4096 || pos + nlen + 1 > bytes.len() {
+            return Err("Corrupt asset name".to_string());
+        }
+        let name = String::from_utf8(bytes[pos..pos + nlen].to_vec()).unwrap_or_else(|_| "UserAsset".to_string());
+        pos += nlen;
+        let smooth = bytes[pos] != 0;
+        pos += 1;
+        let base_color = [read_f32(&mut pos)?, read_f32(&mut pos)?, read_f32(&mut pos)?];
+        let metallic = read_f32(&mut pos)?.clamp(0.0, 1.0);
+        let roughness = read_f32(&mut pos)?.clamp(0.04, 1.0);
+        let emission = [read_f32(&mut pos)?, read_f32(&mut pos)?, read_f32(&mut pos)?];
+        let emission_strength = read_f32(&mut pos)?.clamp(0.0, 10.0);
+        let scale = Vec3::new(
+            read_f32(&mut pos)?.max(0.05),
+            read_f32(&mut pos)?.max(0.05),
+            read_f32(&mut pos)?.max(0.05),
+        );
+        let vc = read_u32(&mut pos)? as usize;
+        if vc > 500_000 { return Err("Asset vertex count too large".to_string()); }
+        let mut verts = Vec::with_capacity(vc);
+        for _ in 0..vc {
+            let p = [read_f32(&mut pos)?, read_f32(&mut pos)?, read_f32(&mut pos)?];
+            let n = [read_f32(&mut pos)?, read_f32(&mut pos)?, read_f32(&mut pos)?];
+            let uv = [read_f32(&mut pos)?, read_f32(&mut pos)?];
+            verts.push(crate::mesh::Vertex { pos: p, normal: n, uv, outline_normal: n });
+        }
+        let ic = read_u32(&mut pos)? as usize;
+        if ic > 1_500_000 { return Err("Asset index count too large".to_string()); }
+        let mut indices = Vec::with_capacity(ic);
+        for _ in 0..ic {
+            let idx = read_u32(&mut pos)?;
+            if idx as usize >= vc { return Err("Asset index out of bounds".to_string()); }
+            indices.push(idx);
+        }
+        let mut mesh = Mesh::new(verts, indices, smooth);
+        mesh.bump_revision();
+        self.scene.push_undo();
+        let id = self.scene.add_object_no_undo(&name, mesh);
+        if let Some(o) = self.scene.find_mut(id) {
+            o.transform.position = self.cursor_pos;
+            o.transform.scale = scale;
+            o.material.base_color = base_color;
+            o.material.metallic = metallic;
+            o.material.roughness = roughness;
+            o.material.emission = emission;
+            o.material.emission_strength = emission_strength;
+        }
+        self.scene.select_only(id);
+        let msg = format!("Loaded user asset: {name}");
+        self.status_message = msg.clone();
+        self.bump_overlay();
+        self.mark_dirty();
+        Ok(msg)
+    }
+
+    pub fn set_undo_cap(&mut self, max_keep: usize) {
+        self.scene.trim_undo_keep(max_keep.clamp(5, 80));
+        self.status_message = format!("Undo limit trimmed to {}", max_keep.clamp(5, 80));
+        self.mark_dirty();
+    }
+
+    /// Renders a lightweight secondary camera preview (`0=Front`, `1=Right`, `2=Top`, `3=Back`)
+    /// for the Tablet/DeX `Split View` PIP window.
+    pub fn render_split_view_png(&self, preset: i32, w: u32, h: u32) -> Vec<u8> {
+        let mut tmp = self.camera.clone_for_split();
+        match preset {
+            0 => { tmp.yaw = 0.0; tmp.pitch = 0.12; }       // Front
+            1 => { tmp.yaw = std::f32::consts::FRAC_PI_2; tmp.pitch = 0.12; } // Right
+            2 => { tmp.yaw = 0.0; tmp.pitch = 1.38; }       // Top
+            _ => { tmp.yaw = std::f32::consts::PI; tmp.pitch = 0.25; }        // Back
+        }
+        tmp.width = w.max(64) as f32;
+        tmp.height = h.max(64) as f32;
+        let mut objs = Vec::new();
+        for o in &self.scene.objects {
+            if !self.scene.is_object_effectively_visible(o)
+                || self.rig.armatures.contains_key(&o.id)
+                || self.rig.cameras.contains_key(&o.id)
+                || o.light.is_some()
+            {
+                continue;
+            }
+            let model = self.scene.world_matrix(o.id);
+            let Some(inv_model) = model.inverse() else { continue };
+            let mesh = (*o.mesh).clone();
+            if mesh.indices.len() < 3 { continue; }
+            let bvh = crate::bvh::Bvh::build(&mesh);
+            objs.push(crate::render_bridge::PtObject {
+                mesh,
+                bvh,
+                model,
+                inv_model,
+                color: o.material.base_color,
+                metallic: o.material.metallic,
+                roughness: o.material.roughness,
+                emission: [
+                    o.material.emission[0] * o.material.emission_strength,
+                    o.material.emission[1] * o.material.emission_strength,
+                    o.material.emission[2] * o.material.emission_strength,
+                ],
+            });
+        }
+        let cam = crate::render_bridge::PtCamera {
+            eye: tmp.eye(),
+            fwd: tmp.forward(),
+            right: tmp.right(),
+            up: tmp.up(),
+            tan_half_fov: (tmp.fovy_deg.to_radians() * 0.5).tan(),
+            aspect: (w.max(1) as f32 / h.max(1) as f32).max(0.1),
+            transparent_bg: false,
+        };
+        let sun = Vec3::new(0.55, 0.82, 0.50).normalized();
+        let (hdr, alpha) = crate::render_bridge::render_path_trace(&objs, &cam, w, h, 1, sun);
+        crate::render_bridge::composite_to_png(&hdr, &alpha, w, h, &self.compositor)
+    }
 }

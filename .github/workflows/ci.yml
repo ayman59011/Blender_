@@ -1,0 +1,56 @@
+name: CI (blender-mobile-rs)
+
+on:
+  push:
+    branches: [blender-mobile-rs]
+  pull_request:
+    branches: [blender-mobile-rs]
+
+jobs:
+  test-rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Run unit tests
+        run: cargo test --locked || cargo test
+
+  android-abi-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android
+      - name: Set up Android NDK
+        uses: android-actions/setup-android@v3
+      - name: Install NDK r28c
+        run: sdkmanager "ndk;28.2.13676358" "build-tools;35.0.0" "platforms;android-35"
+      - name: Check Rust Android compile (arm64-v8a & x86_64)
+        env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/28.2.13676358
+        run: |
+          export PATH="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
+          cargo build --release --target aarch64-linux-android
+          cargo build --release --target x86_64-linux-android
+      - name: Audit 16KB ELF LOAD alignment & JNI export parity
+        env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/28.2.13676358
+        run: |
+          python3 - <<'PY'
+          import os, re, subprocess
+          llvm = os.path.join(os.environ["ANDROID_NDK_HOME"], "toolchains/llvm/prebuilt/linux-x86_64/bin")
+          with open("android/src/com/blenderrs/app/NativeBridge.java") as f:
+              declared = sorted(set(re.findall(r"\bnative\s+[\w\[\]]+\s+(\w+)\s*\(", f.read())))
+          for triple in ["aarch64-linux-android", "x86_64-linux-android"]:
+              so = f"target/{triple}/release/libblender_mobile_rs.so"
+              ph = subprocess.check_output([f"{llvm}/llvm-readelf", "-l", so], text=True)
+              aligns = re.findall(r"\bLOAD\s+0x[0-9a-f]+\s+0x[0-9a-f]+\s+0x[0-9a-f]+\s+0x[0-9a-f]+\s+0x[0-9a-f]+\s+.*?(0x[0-9a-f]+)\s*$", ph, re.M)
+              assert all(a == "0x4000" for a in aligns), f"Bad align in {triple}: {aligns}"
+              nm = subprocess.check_output([f"{llvm}/llvm-nm", "-D", "--defined-only", so], text=True)
+              exports = sorted(set(m.group(1) for m in re.finditer(r"\sT\s+Java_com_blenderrs_app_NativeBridge_(\w+)$", nm, re.M)))
+              missing = [x for x in declared if x not in exports]
+              extra = [x for x in exports if x not in declared]
+              assert not missing and not extra, f"{triple}: missing={missing} extra={extra}"
+              print(f"{triple}: OK ({len(exports)}/{len(declared)} JNI, 16KB aligned)")
+          PY

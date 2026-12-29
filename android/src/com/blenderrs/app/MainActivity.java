@@ -402,7 +402,7 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT
         ));
 
-        // 8. Home / Welcome screen overlay (v2.2.0)
+        // 8. Home / Welcome screen overlay (v2.4.0)
         homeScreenOverlay = buildHomeScreen();
         applyChromeDir(homeScreenOverlay);
         homeScreenOverlay.setVisibility(View.VISIBLE);
@@ -2079,6 +2079,24 @@ public class MainActivity extends Activity {
         v2Row.addView(scriptBtn, rowLp(1f));
         v2Row.addView(profBtn, rowLp(1f));
         v2Section.addView(v2Row);
+
+        LinearLayout v2Row2 = new LinearLayout(this);
+        TextView saveAssetBtn = chipButton(Strings.t("Save Asset", "حفظ كأصل"), 0xFF28554A, Color.WHITE);
+        saveAssetBtn.setOnClickListener(v -> saveUserAssetAsync());
+        TextView myAssetsBtn = chipButton(Strings.t("My Assets", "أصولي المحفوظة"), 0xFF334A66, Color.WHITE);
+        myAssetsBtn.setOnClickListener(v -> showUserAssetsDialog());
+        v2Row2.addView(saveAssetBtn, rowLp(1f));
+        v2Row2.addView(myAssetsBtn, rowLp(1f));
+        v2Section.addView(v2Row2);
+
+        LinearLayout v2Row3 = new LinearLayout(this);
+        TextView splitBtn = chipButton(Strings.t("Split View", "منظور مزدوج"), 0xFF423A68, Color.WHITE);
+        splitBtn.setOnClickListener(v -> showSplitViewDialog(2));
+        TextView settingsBtn = chipButton(Strings.t("Settings", "الإعدادات"), 0xFF3E4452, Color.WHITE);
+        settingsBtn.setOnClickListener(v -> showSettingsDialog());
+        v2Row3.addView(splitBtn, rowLp(1f));
+        v2Row3.addView(settingsBtn, rowLp(1f));
+        v2Section.addView(v2Row3);
         content.addView(v2Section);
 
         // --- MATERIAL ---
@@ -4478,7 +4496,7 @@ public class MainActivity extends Activity {
         card.addView(title);
 
         TextView sub = new TextView(this);
-        sub.setText(Strings.t("Pure Rust 3D Editor · v2.2.0", "محرر ثلاثي الأبعاد بـ Rust · v2.2.0"));
+        sub.setText(Strings.t("Pure Rust 3D Editor · v2.4.0", "محرر ثلاثي الأبعاد بـ Rust · v2.4.0"));
         sub.setTextColor(COL_MUTED);
         sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         sub.setPadding(0, dp(4), 0, dp(18));
@@ -4559,6 +4577,8 @@ public class MainActivity extends Activity {
                 Strings.t("3D Print Check", "فحص الطباعة 3D"),
                 Strings.t("Language: AR / EN", "تبديل اللغة AR / EN"),
                 Strings.t("Profiler HUD & Shortcuts", "لوحة الأداء والاختصارات"),
+                Strings.t("Split View (Dual Camera)", "منظور مزدوج (Split View)"),
+                Strings.t("Settings & Brushes", "الإعدادات والفرش"),
                 Strings.t("Exit App", "خروج من التطبيق")
         };
         new AlertDialog.Builder(this)
@@ -4575,7 +4595,9 @@ public class MainActivity extends Activity {
                         case 7: showPrintCheckDialog(); break;
                         case 8: Strings.toggle(this); recreate(); break;
                         case 9: toggleProfilerHud(); break;
-                        case 10: finish(); break;
+                        case 10: showSplitViewDialog(2); break;
+                        case 11: showSettingsDialog(); break;
+                        case 12: finish(); break;
                     }
                 })
                 .setNegativeButton(Strings.cancel(), null)
@@ -4609,6 +4631,177 @@ public class MainActivity extends Activity {
             return;
         }
         super.onBackPressed();
+    }
+
+    private File getUserAssetsDir() {
+        File d = new File(getFilesDir(), "user_assets");
+        if (!d.exists()) d.mkdirs();
+        return d;
+    }
+
+    private void saveUserAssetAsync() {
+        new Thread(() -> {
+            final byte[] data = NativeBridge.exportActiveAssetBytes();
+            runOnUiThread(() -> {
+                if (data == null || data.length < 14) {
+                    showErrorDialog("Save Asset", "Select a mesh object first.");
+                    return;
+                }
+                final EditText et = new EditText(this);
+                et.setHint("MyAsset");
+                et.setText("asset_" + (System.currentTimeMillis() % 10000));
+                new AlertDialog.Builder(this)
+                        .setTitle(Strings.t("Save User Asset", "حفظ أصل دائم"))
+                        .setView(et)
+                        .setPositiveButton(Strings.t("Save", "حفظ"), (d, w) -> {
+                            String raw = et.getText().toString().trim().replaceAll("[^a-zA-Z0-9_-]", "_");
+                            if (raw.isEmpty()) raw = "asset";
+                            File out = new File(getUserAssetsDir(), raw + ".bast");
+                            try (FileOutputStream fos = new FileOutputStream(out)) {
+                                fos.write(data);
+                                toast(Strings.t("Saved: ", "تم الحفظ: ") + out.getName());
+                            } catch (Exception e) {
+                                showErrorDialog("Save Asset", e.getMessage());
+                            }
+                        })
+                        .setNegativeButton(Strings.cancel(), null)
+                        .show();
+            });
+        }).start();
+    }
+
+    private void showUserAssetsDialog() {
+        File[] files = getUserAssetsDir().listFiles((d, n) -> n.endsWith(".bast"));
+        if (files == null || files.length == 0) {
+            toast(Strings.t("No saved assets yet", "لا توجد أصول محفوظة بعد"));
+            return;
+        }
+        String[] names = new String[files.length];
+        for (int i = 0; i < files.length; i++) names[i] = files[i].getName().replace(".bast", "");
+        new AlertDialog.Builder(this)
+                .setTitle(Strings.t("My Saved Assets", "أصولي المحفوظة"))
+                .setItems(names, (d, idx) -> {
+                    final File f = files[idx];
+                    new Thread(() -> {
+                        try {
+                            byte[] bytes = readAllBytes(f);
+                            final String msg = NativeBridge.importAssetBytes(bytes);
+                            runOnUiThread(() -> {
+                                toast(msg.startsWith("ERR:") ? msg.substring(4) : msg);
+                                syncState();
+                            });
+                        } catch (Exception e) {
+                            runOnUiThread(() -> showErrorDialog("Load Asset", e.getMessage()));
+                        }
+                    }).start();
+                })
+                .setNegativeButton(Strings.close(), null)
+                .show();
+    }
+
+    private byte[] readAllBytes(File f) throws Exception {
+        byte[] buf = new byte[(int) f.length()];
+        try (java.io.FileInputStream fis = new java.io.FileInputStream(f)) {
+            int off = 0;
+            while (off < buf.length) {
+                int r = fis.read(buf, off, buf.length - off);
+                if (r < 0) break;
+                off += r;
+            }
+        }
+        return buf;
+    }
+
+    private void showSplitViewDialog(final int preset) {
+        final String[] views = {
+                Strings.t("Front", "أمام"),
+                Strings.t("Right", "يمين"),
+                Strings.t("Top", "أعلى"),
+                Strings.t("Back", "خلف")
+        };
+        toast(Strings.t("Rendering Split View...", "جاري تصيير المنظور الثانوي..."));
+        new Thread(() -> {
+            final byte[] png = NativeBridge.renderSplitViewPng(preset, 280, 200);
+            runOnUiThread(() -> {
+                if (png == null || png.length < 24) {
+                    toast("Split View failed");
+                    return;
+                }
+                android.graphics.Bitmap bmp = android.graphics.BitmapFactory.decodeByteArray(png, 0, png.length);
+                android.widget.ImageView iv = new android.widget.ImageView(this);
+                iv.setAdjustViewBounds(true);
+                iv.setImageBitmap(bmp);
+                iv.setPadding(dp(6), dp(6), dp(6), dp(6));
+                new AlertDialog.Builder(this)
+                        .setTitle("Split View — " + views[Math.max(0, Math.min(3, preset))])
+                        .setView(iv)
+                        .setPositiveButton(Strings.t("Next Angle", "الزاوية التالية"), (d, w) -> showSplitViewDialog((preset + 1) % 4))
+                        .setNegativeButton(Strings.close(), null)
+                        .show();
+            });
+        }).start();
+    }
+
+    private void showSettingsDialog() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(16), dp(10), dp(16), dp(6));
+
+        box.addView(smallLabel(Strings.t("Weight Paint Brush Radius", "حجم فرشاة رسم الأوزان")));
+        SeekBar wpRadBar = new SeekBar(this);
+        wpRadBar.setMax(100);
+        wpRadBar.setProgress(Math.round(curWpRad * 40f));
+        wpRadBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar sb, int p, boolean fromUser) {
+                if (!fromUser) return;
+                curWpRad = 0.08f + p * 0.02f;
+                final float r = curWpRad, s = curWpStr;
+                final boolean sub = curWpSub;
+                glView.queueEvent(() -> NativeBridge.setWeightBrush(r, s, sub));
+            }
+            @Override public void onStartTrackingTouch(SeekBar sb) {}
+            @Override public void onStopTrackingTouch(SeekBar sb) {}
+        });
+        box.addView(wpRadBar);
+
+        box.addView(smallLabel(Strings.t("Weight Paint Brush Strength", "قوة فرشاة رسم الأوزان")));
+        SeekBar wpStrBar = new SeekBar(this);
+        wpStrBar.setMax(100);
+        wpStrBar.setProgress(Math.round(curWpStr * 100f));
+        wpStrBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar sb, int p, boolean fromUser) {
+                if (!fromUser) return;
+                curWpStr = Math.max(0.05f, p / 100f);
+                final float r = curWpRad, s = curWpStr;
+                final boolean sub = curWpSub;
+                glView.queueEvent(() -> NativeBridge.setWeightBrush(r, s, sub));
+            }
+            @Override public void onStartTrackingTouch(SeekBar sb) {}
+            @Override public void onStopTrackingTouch(SeekBar sb) {}
+        });
+        box.addView(wpStrBar);
+
+        box.addView(smallLabel(Strings.t("Undo Memory Limit", "سقف سجل التراجع (Undo)")));
+        LinearLayout undoRow = new LinearLayout(this);
+        for (final int cap : new int[]{10, 25, 50}) {
+            TextView b = chipButton(cap + " steps", COL_BTN, COL_CYAN);
+            b.setOnClickListener(v -> {
+                glView.queueEvent(() -> NativeBridge.setUndoCap(cap));
+                toast("Undo cap: " + cap);
+            });
+            undoRow.addView(b, rowLp(1f));
+        }
+        box.addView(undoRow);
+
+        new AlertDialog.Builder(this)
+                .setTitle(Strings.t("Settings (v2.4.0)", "الإعدادات (v2.4.0)"))
+                .setView(box)
+                .setPositiveButton(Strings.t("AR / EN", "تبديل اللغة"), (d, w) -> {
+                    Strings.toggle(this);
+                    recreate();
+                })
+                .setNegativeButton(Strings.close(), null)
+                .show();
     }
 
     private interface IntCallback {

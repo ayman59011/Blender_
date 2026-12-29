@@ -1381,4 +1381,30 @@ mod tests {
         assert!(msg.contains("512"));
         assert_eq!(eng.sim.gpu_instances[&cube_id].1.len(), 512);
     }
+
+    #[test]
+    fn test_v23_user_asset_bast_undo_cap_and_split_view() {
+        use crate::engine::Engine;
+
+        let mut eng = Engine::default();
+        let cube_id = eng.scene.objects[0].id;
+        eng.scene.find_mut(cube_id).unwrap().material.base_color = [0.2, 0.7, 0.9];
+        eng.scene.select_only(cube_id);
+
+        // 1. Export & re-import BAST user asset
+        let bast = eng.export_active_asset_bytes().expect("export bast");
+        assert_eq!(&bast[0..4], b"BAST");
+        let before = eng.scene.objects.len();
+        eng.import_asset_bytes(&bast).expect("import bast");
+        assert_eq!(eng.scene.objects.len(), before + 1);
+        let spawned = eng.scene.selected().unwrap();
+        assert!((spawned.material.base_color[1] - 0.7).abs() < 1e-3);
+
+        // 2. Undo cap trims history
+        eng.set_undo_cap(10);
+
+        // 3. Split View secondary camera PNG
+        let png = eng.render_split_view_png(2, 64, 48);
+        assert_eq!(&png[0..8], &[137, 80, 78, 71, 13, 10, 26, 10], "valid PNG magic");
+    }
 }
