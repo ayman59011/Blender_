@@ -2083,6 +2083,22 @@ public class MainActivity extends Activity {
             runResultAndSync(() -> NativeBridge.animSetInterp(idx));
             refreshGraphEditor();
         }, 0xFF2A3B2E));
+        animCamSection.addView(smallLabel(Strings.t("Shape Keys (v4.4)", "مفاتيح الشكل (v4.4)")));
+        String[] skNames = {
+                Strings.t("+Key", "+مفتاح"),
+                Strings.t("100%", "100%"),
+                Strings.t("0%", "0%"),
+                Strings.t("Clear", "مسح")
+        };
+        animCamSection.addView(buttonGrid(skNames, 4, idx -> {
+            switch (idx) {
+                case 0: runResultAndSync(() -> NativeBridge.addShapeKey("")); break;
+                case 1: runResultAndSync(() -> NativeBridge.setShapeKeyWeight(1, 1.0f)); break;
+                case 2: runResultAndSync(() -> NativeBridge.setShapeKeyWeight(1, 0.0f)); break;
+                default: runResultAndSync(NativeBridge::clearShapeKeys); break;
+            }
+        }, 0xFF31443A));
+
         wsAnimCam = animCamSection;
         content.addView(animCamSection);
 
@@ -2143,6 +2159,22 @@ public class MainActivity extends Activity {
         spRow4.addView(clBtn, rowLp(1f));
         spRow4.addView(stClBtn, rowLp(1f));
         simProcSection.addView(spRow4);
+        simProcSection.addView(smallLabel(Strings.t("Colliders & Particles (v4.5)", "التصادم والجسيمات (v4.5)")));
+        String[] cpNames = {
+                Strings.t("Box", "مكعب"),
+                Strings.t("Sphere", "كرة"),
+                Strings.t("Capsule", "كبسولة"),
+                Strings.t("Burst x12", "جسيمات ×12")
+        };
+        simProcSection.addView(buttonGrid(cpNames, 4, idx -> {
+            if (idx == 3) {
+                runResultAndSync(() -> NativeBridge.spawnParticleBurst(12));
+            } else {
+                final int sid = idx;
+                runResultAndSync(() -> NativeBridge.setActiveCollider(sid));
+            }
+        }, 0xFF423828));
+
         wsSimProc = simProcSection;
         content.addView(simProcSection);
 
@@ -4844,7 +4876,7 @@ public class MainActivity extends Activity {
         card.addView(title);
 
         TextView sub = new TextView(this);
-        sub.setText(Strings.t("Pure Rust 3D Editor · v4.3.0", "محرر ثلاثي الأبعاد بـ Rust · v4.3.0"));
+        sub.setText(Strings.t("Pure Rust 3D Editor · v4.5.0", "محرر ثلاثي الأبعاد بـ Rust · v4.5.0"));
         sub.setTextColor(COL_MUTED);
         sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         sub.setPadding(0, dp(4), 0, dp(18));
@@ -5165,7 +5197,7 @@ public class MainActivity extends Activity {
         box.addView(themeRow);
 
         new AlertDialog.Builder(this)
-                .setTitle(Strings.t("Settings (v4.3.0)", "الإعدادات (v4.3.0)"))
+                .setTitle(Strings.t("Settings (v4.5.0)", "الإعدادات (v4.5.0)"))
                 .setView(box)
                 .setPositiveButton(Strings.t("AR / EN", "تبديل اللغة"), (d, w) -> {
                     Strings.toggle(this);
@@ -5191,7 +5223,7 @@ public class MainActivity extends Activity {
         glView.queueEvent(() -> {
             final String info = NativeBridge.probeVulkanCaps();
             runOnUiThread(() -> new AlertDialog.Builder(this)
-                    .setTitle(Strings.t("Vulkan & Compute Hardware (v4.3.0)", "عتاد Vulkan والحوسبة (v4.3.0)"))
+                    .setTitle(Strings.t("Vulkan & Compute Hardware (v4.5.0)", "عتاد Vulkan والحوسبة (v4.5.0)"))
                     .setMessage(info + "\n\n" + Strings.t(
                             "Viewport rasterization stays on OpenGL ES 3.0 for universal stability. All 3 embedded SPIR-V compute kernels (SculptSmooth, PhysicsBurst, RenderVertexAO) execute on Vulkan GPU compute when available, with automatic multi-core Rust CPU fallback.",
                             "يبقى تصيير المشهد على OpenGL ES 3.0 لأقصى استقرار. تعمل الآن جميع نوى SPIR-V الثلاث (التنعيم، الفيزياء، و AO) عبر Vulkan GPU Compute عند توفره، مع تراجع تلقائي لخيوط Rust على المعالج."))
@@ -5207,7 +5239,7 @@ public class MainActivity extends Activity {
         glView.queueEvent(() -> {
             final String report = NativeBridge.runComputeBenchmark();
             runOnUiThread(() -> new AlertDialog.Builder(this)
-                    .setTitle(Strings.t("Compute Benchmark (v4.3.0)", "نتيجة قياس السرعة (v4.3.0)"))
+                    .setTitle(Strings.t("Compute Benchmark (v4.5.0)", "نتيجة قياس السرعة (v4.5.0)"))
                     .setMessage(report)
                     .setPositiveButton(Strings.close(), null)
                     .show());

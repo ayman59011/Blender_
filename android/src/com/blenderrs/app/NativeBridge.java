@@ -246,6 +246,13 @@ public final class NativeBridge {
     // v4.3.0: Texture Paint Filters (Mirror X, Blur, Invert)
     public static native String paintTextureFilter(int action);
 
+    // v4.4.0 & v4.5.0: Shape Keys (Morph Targets), Colliders & Particle Burst
+    public static native String addShapeKey(String name);
+    public static native String setShapeKeyWeight(int index, float weight);
+    public static native String clearShapeKeys();
+    public static native String setActiveCollider(int shapeId);
+    public static native String spawnParticleBurst(int count);
+
     public static native void undo();
     public static native void redo();
     public static native void onTrimMemory(int level);

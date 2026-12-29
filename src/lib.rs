@@ -1609,4 +1609,30 @@ mod tests {
         tex.invert_rgb();
         assert_eq!(tex.pixels[0], 255 - before_inv);
     }
+
+    #[test]
+    fn test_v44_v45_shape_keys_colliders_and_particles() {
+        use crate::engine::Engine;
+
+        let mut eng = Engine::default();
+        // 1. v4.4 Shape Keys (Basis + Key 1 blend)
+        let k0 = eng.add_shape_key("Basis").expect("add basis");
+        assert!(k0.contains("Basis"));
+        let k1 = eng.add_shape_key("Stretch").expect("add key 1");
+        assert!(k1.contains("Stretch"));
+        let w = eng.set_shape_key_weight(1, 1.0).expect("set weight");
+        assert!(w.contains("100%"));
+        let clr = eng.clear_shape_keys().expect("clear keys");
+        assert!(clr.contains("Cleared"));
+
+        // 2. v4.5 Collision shapes & particle burst
+        for sid in 0..=2 {
+            let msg = eng.set_active_collider(sid).expect("set collider");
+            assert!(msg.contains("Collider:"));
+        }
+        let before = eng.scene.objects.len();
+        let pb = eng.spawn_particle_burst(8).expect("spawn particles");
+        assert!(pb.contains("8 particles"));
+        assert_eq!(eng.scene.objects.len(), before + 8);
+    }
 }

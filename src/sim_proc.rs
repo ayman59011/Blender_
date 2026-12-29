@@ -224,9 +224,36 @@ pub fn bake_instances_mesh(proto: &Mesh, instances: &[ScatterInstance]) -> Mesh 
 // Rigid Body Lite (gravity, floor plane, sphere/box impulse collisions)
 // =====================================================================
 
+/// v4.5.0: Collision shape primitives for rigid bodies.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum CollisionShape {
+    Box = 0,
+    Sphere = 1,
+    Capsule = 2,
+}
+
+impl CollisionShape {
+    pub fn from_i32(v: i32) -> Self {
+        match v {
+            1 => Self::Sphere,
+            2 => Self::Capsule,
+            _ => Self::Box,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Box => "Box",
+            Self::Sphere => "Sphere",
+            Self::Capsule => "Capsule",
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct RigidBody {
     pub is_static: bool,
+    pub shape: CollisionShape,
     pub radius: f32,
     pub restitution: f32,
     pub friction: f32,
@@ -237,6 +264,7 @@ impl Default for RigidBody {
     fn default() -> Self {
         Self {
             is_static: false,
+            shape: CollisionShape::Box,
             radius: 0.9,
             restitution: 0.42,
             friction: 0.85,

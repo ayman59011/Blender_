@@ -156,6 +156,55 @@ impl Engine {
         Ok(self.status_message.clone())
     }
 
+    /// v4.5.0: Sets the collision shape primitive (`0=Box`, `1=Sphere`, `2=Capsule`)
+    /// on the active rigid body (creating one if absent).
+    pub fn set_active_collider(&mut self, shape_id: i32) -> Result<String, String> {
+        let id = self.scene.active_id.ok_or("Select an object")?;
+        let shape = crate::sim_proc::CollisionShape::from_i32(shape_id);
+        let rb = self.sim.rigid_bodies.entry(id).or_default();
+        rb.shape = shape;
+        let msg = format!("Collider: {}", shape.name());
+        self.status_message = msg.clone();
+        self.mark_dirty();
+        Ok(msg)
+    }
+
+    /// v4.5.0: Spawns a radial burst of lightweight particle spheres with dynamic rigid bodies.
+    pub fn spawn_particle_burst(&mut self, count: i32) -> Result<String, String> {
+        let n = count.clamp(1, 24) as usize;
+        let origin = self.cursor_pos;
+        self.scene.push_undo();
+        for i in 0..n {
+            let angle = (i as f32 / n as f32) * std::f32::consts::TAU;
+            let elev = 0.6 + ((i % 3) as f32) * 0.4;
+            let mut m = crate::mesh::Mesh::uv_sphere(0.18, 10, 6);
+            m.compute_smooth_normals();
+            m.rebuild_wire_indices();
+            m.compute_outline_normals();
+            let pos = origin + Vec3::new(angle.cos() * 0.35, elev, angle.sin() * 0.35);
+            let oid = self.scene.add_object_no_undo(&format!("Particle.{}", i + 1), m);
+            if let Some(o) = self.scene.find_mut(oid) {
+                o.transform.position = pos;
+                o.material.base_color = [1.0, 0.72, 0.25];
+            }
+            self.sim.rigid_bodies.insert(
+                oid,
+                RigidBody {
+                    is_static: false,
+                    shape: crate::sim_proc::CollisionShape::Sphere,
+                    radius: 0.18,
+                    restitution: 0.62,
+                    friction: 0.7,
+                    vel: Vec3::new(angle.cos() * 2.2, 3.2 + (i % 4) as f32 * 0.5, angle.sin() * 2.2),
+                },
+            );
+        }
+        let msg = format!("Spawned {n} particles");
+        self.status_message = msg.clone();
+        self.mark_dirty();
+        Ok(msg)
+    }
+
     pub fn step_rigid_bodies(&mut self, dt: f32) -> usize {
         let dt = dt.clamp(0.005, 0.05);
         let g = self.sim.gravity;

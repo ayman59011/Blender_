@@ -27,11 +27,21 @@ impl CameraObj {
     }
 }
 
+/// v4.4.0: Morph target / Shape Key storing per-vertex positions.
+#[derive(Clone, Debug)]
+pub struct ShapeKey {
+    pub name: String,
+    pub positions: Vec<[f32; 3]>,
+    pub weight: f32,
+}
+
 pub struct RigState {
     pub armatures: BTreeMap<u32, ArmatureData>,
     /// Keyed by the skinned *mesh* object id.
     pub skins: BTreeMap<u32, SkinData>,
     pub cameras: BTreeMap<u32, CameraObj>,
+    /// Keyed by mesh object id (index 0 = Basis).
+    pub shape_keys: BTreeMap<u32, Vec<ShapeKey>>,
     pub anim: Animation,
     pub active_cam: Option<u32>,
     pub cam_view: bool,
@@ -51,6 +61,7 @@ impl Default for RigState {
             armatures: BTreeMap::new(),
             skins: BTreeMap::new(),
             cameras: BTreeMap::new(),
+            shape_keys: BTreeMap::new(),
             anim: Animation::default(),
             active_cam: None,
             cam_view: false,

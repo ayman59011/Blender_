@@ -161,7 +161,7 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_onSurfaceCreated(
         match Renderer::new() {
             Ok(r) => {
                 app.renderer = Some(r);
-                log_info("Rust Renderer v4.3.0 ready");
+                log_info("Rust Renderer v4.5.0 ready");
             }
             Err(e) => {
                 log_error(&format!("Renderer init error: {e}"));
@@ -2608,6 +2608,72 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_paintTextureFilter(
 ) -> JString {
     let msg = with_app("ERR:Panic".to_string(), |app| {
         let r = app.engine.paint_texture_filter(action);
+        result_to_msg(&mut app.engine, r)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_addShapeKey(
+    env: JNIEnv,
+    _cls: JClass,
+    name: JString,
+) -> JString {
+    let n = unsafe { get_string(env, name) };
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let r = app.engine.add_shape_key(&n);
+        result_to_msg(&mut app.engine, r)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_setShapeKeyWeight(
+    env: JNIEnv,
+    _cls: JClass,
+    index: JInt,
+    weight: JFloat,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let r = app.engine.set_shape_key_weight(index, weight);
+        result_to_msg(&mut app.engine, r)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_clearShapeKeys(
+    env: JNIEnv,
+    _cls: JClass,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let r = app.engine.clear_shape_keys();
+        result_to_msg(&mut app.engine, r)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_setActiveCollider(
+    env: JNIEnv,
+    _cls: JClass,
+    shapeId: JInt,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let r = app.engine.set_active_collider(shapeId);
+        result_to_msg(&mut app.engine, r)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_spawnParticleBurst(
+    env: JNIEnv,
+    _cls: JClass,
+    count: JInt,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let r = app.engine.spawn_particle_burst(count);
         result_to_msg(&mut app.engine, r)
     });
     unsafe { new_jstring(env, &msg) }

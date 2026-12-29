@@ -385,6 +385,80 @@ impl Engine {
         Ok(msg)
     }
 
+    /// v4.4.0: Captures active mesh vertices as a Shape Key (index 0 = Basis).
+    pub fn add_shape_key(&mut self, name: &str) -> Result<String, String> {
+        let id = self.scene.active_id.ok_or("Select a mesh first")?;
+        let positions: Vec<[f32; 3]> = self
+            .scene
+            .find(id)
+            .ok_or("Mesh not found")?
+            .mesh
+            .vertices
+            .iter()
+            .map(|v| v.pos)
+            .collect();
+        let keys = self.rig.shape_keys.entry(id).or_default();
+        let kname = if !name.trim().is_empty() {
+            name.trim().to_string()
+        } else if keys.is_empty() {
+            "Basis".to_string()
+        } else {
+            format!("Key {}", keys.len())
+        };
+        let weight = if keys.is_empty() { 1.0 } else { 0.0 };
+        keys.push(crate::rig_state::ShapeKey { name: kname.clone(), positions, weight });
+        let total = keys.len();
+        self.status_message = format!("Shape Key: {kname} ({total})");
+        self.touch_rig();
+        Ok(self.status_message.clone())
+    }
+
+    /// v4.4.0: Sets a Shape Key blend weight and evaluates Basis + sum(w_i * delta_i).
+    pub fn set_shape_key_weight(&mut self, index: i32, weight: f32) -> Result<String, String> {
+        let id = self.scene.active_id.ok_or("Select a mesh first")?;
+        let keys = self.rig.shape_keys.get_mut(&id).ok_or("No shape keys on mesh")?;
+        let idx = index.max(0) as usize;
+        if idx >= keys.len() {
+            return Err("Shape key index out of range".to_string());
+        }
+        let w = weight.clamp(0.0, 1.0);
+        keys[idx].weight = w;
+        let kname = keys[idx].name.clone();
+        let basis = keys[0].positions.clone();
+        let mut blended = basis.clone();
+        for (ki, k) in keys.iter().enumerate().skip(1) {
+            if k.weight <= 1e-4 { continue; }
+            for (vi, dst) in blended.iter_mut().enumerate() {
+                if vi < k.positions.len() && vi < basis.len() {
+                    dst[0] += (k.positions[vi][0] - basis[vi][0]) * k.weight;
+                    dst[1] += (k.positions[vi][1] - basis[vi][1]) * k.weight;
+                    dst[2] += (k.positions[vi][2] - basis[vi][2]) * k.weight;
+                }
+            }
+            let _ = ki;
+        }
+        if let Some(o) = self.scene.find_mut(id) {
+            let m = o.mesh_mut();
+            for (v, p) in m.vertices.iter_mut().zip(blended.iter()) {
+                v.pos = *p;
+            }
+            m.recompute_normals();
+            m.bump_revision();
+        }
+        self.status_message = format!("Shape Key {kname}: {:.0}%", w * 100.0);
+        self.touch_rig();
+        Ok(self.status_message.clone())
+    }
+
+    /// v4.4.0: Clears all Shape Keys on the active mesh.
+    pub fn clear_shape_keys(&mut self) -> Result<String, String> {
+        let id = self.scene.active_id.ok_or("Select a mesh first")?;
+        let n = self.rig.shape_keys.remove(&id).map(|v| v.len()).unwrap_or(0);
+        self.status_message = format!("Cleared {n} shape key(s)");
+        self.touch_rig();
+        Ok(self.status_message.clone())
+    }
+
     pub fn solve_ik_to_cursor(&mut self, chain: i32) -> Result<String, String> {
         let id = self.active_armature_id().ok_or("Select an Armature first")?;
         let wa_inv = self.scene.world_matrix(id).inverse().unwrap_or(Mat4::IDENTITY);
