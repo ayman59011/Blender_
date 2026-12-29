@@ -3162,6 +3162,13 @@ public class MainActivity extends Activity {
         title.setTypeface(Typeface.DEFAULT_BOLD);
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
         hdr.addView(title, rowLp(1f));
+        TextView glslBtn = miniChip("GLSL", 0xFF284A58, COL_CYAN);
+        LinearLayout.LayoutParams gblp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        gblp.rightMargin = dp(4);
+        glslBtn.setLayoutParams(gblp);
+        glslBtn.setOnClickListener(v -> showCompiledGlslDialog());
+        hdr.addView(glslBtn);
         TextView close = miniChip("X", 0xFF5A2A2A, Color.WHITE);
         close.setOnClickListener(v -> {
             shaderOverlayPanel.setVisibility(View.GONE);
@@ -3198,6 +3205,28 @@ public class MainActivity extends Activity {
         glView.queueEvent(() -> {
             final String json = NativeBridge.getShaderGraphJson();
             runOnUiThread(() -> shaderGraphView.setGraphJson(json));
+        });
+    }
+
+    private void showCompiledGlslDialog() {
+        glView.queueEvent(() -> {
+            final String glsl = NativeBridge.getShaderGraphGlsl();
+            runOnUiThread(() -> {
+                ScrollView sv = new ScrollView(this);
+                TextView tv = new TextView(this);
+                tv.setText(glsl);
+                tv.setTypeface(Typeface.MONOSPACE);
+                tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
+                tv.setTextColor(0xFFD6E4F0);
+                tv.setTextIsSelectable(true);
+                tv.setPadding(dp(10), dp(10), dp(10), dp(10));
+                sv.addView(tv);
+                new AlertDialog.Builder(this)
+                        .setTitle(Strings.t("Compiled GLSL ES 3.0 (v3.6.0)", "كود GLSL ES 3.0 المجمّع (v3.6.0)"))
+                        .setView(sv)
+                        .setPositiveButton(Strings.close(), null)
+                        .show();
+            });
         });
     }
 
@@ -3256,29 +3285,83 @@ public class MainActivity extends Activity {
     }
 
     private void runPathTraceDialog(final boolean transparentBg) {
-        toast("Path Tracing (CPU multi-thread)...");
+        String[] presets = {
+                Strings.t("Draft (256x192 · 4 spp)", "مسودة سريعة (256×192 · 4 spp)"),
+                Strings.t("Preview (384x288 · 8 spp)", "معاينة متوازنة (384×288 · 8 spp)"),
+                Strings.t("Final (512x384 · 16 spp)", "جودة نهائية (512×384 · 16 spp)")
+        };
+        final int[] ws = {256, 384, 512};
+        final int[] hs = {192, 288, 384};
+        final int[] spps = {4, 8, 16};
+        new AlertDialog.Builder(this)
+                .setTitle(Strings.t("Path Tracer Quality (v3.7.0)", "جودة متتبع المسار (v3.7.0)"))
+                .setItems(presets, (d, idx) -> startPathTraceRender(ws[idx], hs[idx], spps[idx], transparentBg))
+                .setNegativeButton(Strings.cancel(), null)
+                .show();
+    }
+
+    private void startPathTraceRender(final int w, final int h, final int spp, final boolean transparentBg) {
+        toast("Path Tracing " + w + "x" + h + " · " + spp + " spp...");
         new Thread(() -> {
-            final byte[] png = NativeBridge.renderPathTracePng(320, 240, 4, transparentBg);
+            final byte[] png = NativeBridge.renderPathTracePng(w, h, spp, transparentBg);
             runOnUiThread(() -> {
                 if (png == null || png.length < 24) {
                     showErrorDialog("Path Tracer", "Render returned empty image.");
                     return;
                 }
-                android.graphics.Bitmap bmp = android.graphics.BitmapFactory.decodeByteArray(png, 0, png.length);
-                android.widget.ImageView iv = new android.widget.ImageView(this);
+                final android.graphics.Bitmap rawBmp = android.graphics.BitmapFactory.decodeByteArray(png, 0, png.length);
+                final android.graphics.Bitmap[] current = {rawBmp};
+                LinearLayout box = new LinearLayout(this);
+                box.setOrientation(LinearLayout.VERTICAL);
+                box.setPadding(dp(10), dp(6), dp(10), dp(6));
+
+                final android.widget.ImageView iv = new android.widget.ImageView(this);
                 iv.setAdjustViewBounds(true);
-                iv.setImageBitmap(bmp);
-                iv.setPadding(dp(8), dp(8), dp(8), dp(8));
+                iv.setImageBitmap(rawBmp);
+                box.addView(iv);
+
+                final TextView dnLbl = smallLabel(Strings.t("Denoise: 0%", "تنعيم الضوضاء: 0%"));
+                final SeekBar dnBar = new SeekBar(this);
+                dnBar.setMax(100);
+                final TextView shLbl = smallLabel(Strings.t("Sharpen: 0%", "حدة وتوضيح: 0%"));
+                final SeekBar shBar = new SeekBar(this);
+                shBar.setMax(100);
+
+                final Runnable applyLive = () -> {
+                    float dn = dnBar.getProgress() / 100f;
+                    float sh = shBar.getProgress() / 100f;
+                    dnLbl.setText(Strings.t("Denoise: " + dnBar.getProgress() + "%", "تنعيم الضوضاء: " + dnBar.getProgress() + "%"));
+                    shLbl.setText(Strings.t("Sharpen: " + shBar.getProgress() + "%", "حدة وتوضيح: " + shBar.getProgress() + "%"));
+                    if (dn <= 0.01f && sh <= 0.01f) {
+                        current[0] = rawBmp;
+                    } else {
+                        current[0] = enhanceBitmapDenoiseSharpen(rawBmp, dn, sh * 2.0f);
+                    }
+                    iv.setImageBitmap(current[0]);
+                };
+                SeekBar.OnSeekBarChangeListener l = new SeekBar.OnSeekBarChangeListener() {
+                    @Override public void onStartTrackingTouch(SeekBar s) {}
+                    @Override public void onProgressChanged(SeekBar s, int p, boolean fromUser) {
+                        if (fromUser) applyLive.run();
+                    }
+                    @Override public void onStopTrackingTouch(SeekBar s) {}
+                };
+                dnBar.setOnSeekBarChangeListener(l);
+                shBar.setOnSeekBarChangeListener(l);
+                box.addView(dnLbl);
+                box.addView(dnBar);
+                box.addView(shLbl);
+                box.addView(shBar);
+
                 new AlertDialog.Builder(this)
-                        .setTitle("CPU Path Tracer (320x240 · 4 spp)")
-                        .setView(iv)
-                        .setPositiveButton(Strings.t("Save / Share", "حفظ / مشاركة"), (d, w) ->
-                                showSaveOrShareDialog("pathtrace.png", "image/png", png))
-                        .setNeutralButton(Strings.t("Enhance", "تنعيم وتوضيح"), (d, w) -> {
-                            android.graphics.Bitmap sharp = enhanceBitmapDenoiseSharpen(bmp);
+                        .setTitle("CPU Path Tracer (" + w + "x" + h + " · " + spp + " spp)")
+                        .setView(box)
+                        .setPositiveButton(Strings.t("Save / Share", "حفظ / مشاركة"), (d, which) -> {
                             java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
-                            sharp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, bos);
-                            showSaveOrShareDialog("pathtrace_enhanced.png", "image/png", bos.toByteArray());
+                            current[0].compress(android.graphics.Bitmap.CompressFormat.PNG, 100, bos);
+                            String name = (dnBar.getProgress() > 0 || shBar.getProgress() > 0)
+                                    ? "pathtrace_enhanced.png" : "pathtrace.png";
+                            showSaveOrShareDialog(name, "image/png", bos.toByteArray());
                         })
                         .setNegativeButton(Strings.close(), null)
                         .show();
@@ -4696,7 +4779,7 @@ public class MainActivity extends Activity {
         card.addView(title);
 
         TextView sub = new TextView(this);
-        sub.setText(Strings.t("Pure Rust 3D Editor · v3.5.0", "محرر ثلاثي الأبعاد بـ Rust · v3.5.0"));
+        sub.setText(Strings.t("Pure Rust 3D Editor · v3.7.0", "محرر ثلاثي الأبعاد بـ Rust · v3.7.0"));
         sub.setTextColor(COL_MUTED);
         sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         sub.setPadding(0, dp(4), 0, dp(18));
@@ -4998,7 +5081,7 @@ public class MainActivity extends Activity {
         box.addView(undoRow);
 
         new AlertDialog.Builder(this)
-                .setTitle(Strings.t("Settings (v3.5.0)", "الإعدادات (v3.5.0)"))
+                .setTitle(Strings.t("Settings (v3.7.0)", "الإعدادات (v3.7.0)"))
                 .setView(box)
                 .setPositiveButton(Strings.t("AR / EN", "تبديل اللغة"), (d, w) -> {
                     Strings.toggle(this);
@@ -5012,7 +5095,7 @@ public class MainActivity extends Activity {
         glView.queueEvent(() -> {
             final String info = NativeBridge.probeVulkanCaps();
             runOnUiThread(() -> new AlertDialog.Builder(this)
-                    .setTitle(Strings.t("Vulkan & Compute Hardware (v3.5.0)", "عتاد Vulkan والحوسبة (v3.5.0)"))
+                    .setTitle(Strings.t("Vulkan & Compute Hardware (v3.7.0)", "عتاد Vulkan والحوسبة (v3.7.0)"))
                     .setMessage(info + "\n\n" + Strings.t(
                             "Viewport rasterization stays on OpenGL ES 3.0 for universal stability. All 3 embedded SPIR-V compute kernels (SculptSmooth, PhysicsBurst, RenderVertexAO) execute on Vulkan GPU compute when available, with automatic multi-core Rust CPU fallback.",
                             "يبقى تصيير المشهد على OpenGL ES 3.0 لأقصى استقرار. تعمل الآن جميع نوى SPIR-V الثلاث (التنعيم، الفيزياء، و AO) عبر Vulkan GPU Compute عند توفره، مع تراجع تلقائي لخيوط Rust على المعالج."))
@@ -5028,7 +5111,7 @@ public class MainActivity extends Activity {
         glView.queueEvent(() -> {
             final String report = NativeBridge.runComputeBenchmark();
             runOnUiThread(() -> new AlertDialog.Builder(this)
-                    .setTitle(Strings.t("Compute Benchmark (v3.5.0)", "نتيجة قياس السرعة (v3.5.0)"))
+                    .setTitle(Strings.t("Compute Benchmark (v3.7.0)", "نتيجة قياس السرعة (v3.7.0)"))
                     .setMessage(report)
                     .setPositiveButton(Strings.close(), null)
                     .show());
@@ -5036,6 +5119,11 @@ public class MainActivity extends Activity {
     }
 
     private android.graphics.Bitmap enhanceBitmapDenoiseSharpen(android.graphics.Bitmap src) {
+        return enhanceBitmapDenoiseSharpen(src, 1.0f, 1.15f);
+    }
+
+    private android.graphics.Bitmap enhanceBitmapDenoiseSharpen(
+            android.graphics.Bitmap src, float denoiseAmt, float sharpenAmt) {
         int w = src.getWidth(), h = src.getHeight();
         int[] px = new int[w * h];
         int[] out = new int[w * h];
@@ -5063,10 +5151,12 @@ public class MainActivity extends Activity {
                     }
                 }
                 float dr = sr / sw, dg = sg / sw, db = sb / sw;
-                // Gentle unsharp clarity boost while keeping flat areas smooth
-                int rr = Math.max(0, Math.min(255, Math.round(dr + (cr - dr) * 1.15f)));
-                int rg = Math.max(0, Math.min(255, Math.round(dg + (cg - dg) * 1.15f)));
-                int rb = Math.max(0, Math.min(255, Math.round(db + (cb - db) * 1.15f)));
+                float br = cr + (dr - cr) * denoiseAmt;
+                float bg = cg + (dg - cg) * denoiseAmt;
+                float bb = cb + (db - cb) * denoiseAmt;
+                int rr = Math.max(0, Math.min(255, Math.round(br + (cr - dr) * sharpenAmt)));
+                int rg = Math.max(0, Math.min(255, Math.round(bg + (cg - dg) * sharpenAmt)));
+                int rb = Math.max(0, Math.min(255, Math.round(bb + (cb - db) * sharpenAmt)));
                 out[y * w + x] = (a << 24) | (rr << 16) | (rg << 8) | rb;
             }
         }

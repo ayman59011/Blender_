@@ -184,6 +184,10 @@ impl Engine {
         self.shader_graph.to_json()
     }
 
+    pub fn shader_graph_glsl(&self) -> String {
+        self.shader_graph.compile_full_glsl_es3()
+    }
+
     /// Loads an RGBA8 image texture (decoded via Android BitmapFactory for PNG/JPG/WebP or raw bytes).
     /// Applies smart mobile downscaling (<= 1024) and tracks mip count.
     /// `slot`: 0 = BaseColor, 1 = NormalMap.

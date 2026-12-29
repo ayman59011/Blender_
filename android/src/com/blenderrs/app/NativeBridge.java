@@ -232,6 +232,9 @@ public final class NativeBridge {
     // v3.5.0: Vulkan GPU vs CPU Compute Benchmark
     public static native String runComputeBenchmark();
 
+    // v3.6.0: Live Shader Graph -> GLSL ES 3.0 compiler
+    public static native String getShaderGraphGlsl();
+
     public static native void undo();
     public static native void redo();
     public static native void onTrimMemory(int level);

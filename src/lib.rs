@@ -1523,4 +1523,19 @@ mod tests {
         cfg.sym_z = true;
         assert!(cfg.sym_x && cfg.sym_y && cfg.sym_z);
     }
+
+    #[test]
+    fn test_v36_v37_shader_graph_glsl_compiler() {
+        use crate::engine::Engine;
+
+        let mut eng = Engine::default();
+        for preset in 0..=5 {
+            eng.set_shader_graph_preset(preset).expect("preset");
+            let glsl = eng.shader_graph_glsl();
+            assert!(glsl.starts_with("#version 300 es"), "preset {preset} header");
+            assert!(glsl.contains("void main()"), "preset {preset} main");
+            assert!(glsl.contains("FragColor ="), "preset {preset} output");
+            assert!(glsl.contains("procNoise("), "preset {preset} noise helper");
+        }
+    }
 }

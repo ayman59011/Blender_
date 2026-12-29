@@ -533,4 +533,63 @@ impl ShaderGraph {
         s.push_str("]}");
         s
     }
+
+    /// v3.6.0: Compiles the node graph into a complete, deterministic GLSL ES 3.0 fragment shader
+    /// suitable for live inspection, caching, or custom shader export.
+    pub fn compile_full_glsl_es3(&self) -> String {
+        let (hash, hook) = self.compile_glsl_hook();
+        let mut g = String::with_capacity(2048);
+        g.push_str(&format!(
+            "#version 300 es\n// Compiled by Blender RS v3.6.0 | Graph: {} | Hash: #{hash:08x}\nprecision highp float;\n\n",
+            self.name
+        ));
+        g.push_str("in vec2 vUv;\nin vec3 vNormal;\nin vec3 vWorldPos;\nuniform vec3 uCamPos;\nuniform vec3 uBaseColor;\nuniform float uMetallic;\nuniform float uRoughness;\nout vec4 FragColor;\n\n");
+        g.push_str("float procHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }\n");
+        g.push_str("float procNoise(vec2 p) { vec2 i = floor(p), f = fract(p); vec2 u = f*f*(3.0-2.0*f); return mix(mix(procHash(i), procHash(i+vec2(1,0)), u.x), mix(procHash(i+vec2(0,1)), procHash(i+vec2(1,1)), u.x), u.y); }\n");
+        g.push_str("float procVoronoi(vec2 p) { vec2 n = floor(p), f = fract(p); float md = 8.0; for (int j=-1; j<=1; j++) for (int i=-1; i<=1; i++) { vec2 o = vec2(float(i), float(j)); vec2 r = o + procHash(n + o) - f; md = min(md, dot(r, r)); } return sqrt(md); }\n\n");
+        g.push_str("void main() {\n");
+        g.push_str("    vec3 N = normalize(vNormal);\n");
+        g.push_str("    vec3 V = normalize(uCamPos - vWorldPos);\n");
+        g.push_str("    float ndv = clamp(dot(N, V), 0.0, 1.0);\n");
+        g.push_str("    vec3 albedo = uBaseColor;\n");
+        g.push_str("    float metal = uMetallic;\n");
+        g.push_str("    float rough = uRoughness;\n");
+        g.push_str("    vec3 emission = vec3(0.0);\n\n");
+        g.push_str("    // Node evaluations\n");
+        for n in &self.nodes {
+            match n.kind {
+                ShaderNodeKind::TexCoord => {
+                    g.push_str(&format!("    vec2 n{}_uv = vUv * {:.2};\n", n.id, n.param.max(0.01)));
+                }
+                ShaderNodeKind::Procedural => {
+                    g.push_str(&format!("    float n{}_val = procNoise(vUv * {:.2});\n", n.id, n.param.max(0.1)));
+                }
+                ShaderNodeKind::Fresnel => {
+                    g.push_str(&format!("    float n{}_rim = pow(1.0 - ndv, {:.2});\n", n.id, n.param.max(0.2)));
+                }
+                ShaderNodeKind::ColorRamp => {
+                    g.push_str(&format!("    vec3 n{}_ramp = mix(albedo * 0.45, albedo * 1.15, smoothstep(0.15, {:.2}, ndv));\n", n.id, n.param.clamp(0.2, 0.99)));
+                }
+                ShaderNodeKind::MixRgb => {
+                    g.push_str(&format!("    albedo = mix(albedo, albedo * 0.85, {:.2});\n", n.param.clamp(0.0, 1.0)));
+                }
+                ShaderNodeKind::Emission => {
+                    g.push_str(&format!("    emission += albedo * {:.2};\n", n.param.max(0.0)));
+                }
+                ShaderNodeKind::PrincipledOut => {
+                    g.push_str(&format!("    // Output node #{}: {} links\n", n.id, self.links.len()));
+                }
+            }
+        }
+        if !hook.is_empty() {
+            g.push_str(&format!("\n    // Preset shader hook ({})\n    {hook}\n", self.name));
+        }
+        g.push_str("\n    vec3 L = normalize(vec3(0.55, 0.85, 0.45));\n");
+        g.push_str("    float ndl = max(dot(N, L), 0.0);\n");
+        g.push_str("    vec3 lit = albedo * (0.22 + 0.78 * ndl) * (1.0 - 0.35 * rough) + emission;\n");
+        g.push_str("    lit += vec3(0.95) * metal * pow(max(dot(reflect(-L, N), V), 0.0), mix(64.0, 4.0, rough));\n");
+        g.push_str("    FragColor = vec4(pow(clamp(lit, 0.0, 1.0), vec3(1.0 / 2.2)), 1.0);\n");
+        g.push_str("}\n");
+        g
+    }
 }
