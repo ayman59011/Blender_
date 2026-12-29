@@ -221,6 +221,11 @@ public final class NativeBridge {
     public static native void setUndoCap(int maxKeep);
     public static native byte[] renderSplitViewPng(int viewPreset, int width, int height);
 
+    // v3.0.0: Vulkan Runtime Probe & Parallel Compute Kernels
+    public static native String probeVulkanCaps();
+    public static native String setGfxBackend(int backendId);
+    public static native String runComputeKernel(int kind);
+
     public static native void undo();
     public static native void redo();
     public static native void onTrimMemory(int level);

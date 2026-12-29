@@ -441,4 +441,72 @@ impl Engine {
         let (hdr, alpha) = crate::render_bridge::render_path_trace(&objs, &cam, w, h, 1, sun);
         crate::render_bridge::composite_to_png(&hdr, &alpha, w, h, &self.compositor)
     }
+
+    // =================================================================
+    // 6. v3.0.0 Vulkan Runtime Probe & Compute Kernel Dispatcher
+    // =================================================================
+
+    pub fn probe_vulkan_backend(&mut self) -> String {
+        self.vulkan_caps = crate::vulkan_backend::probe_vulkan();
+        let msg = self.vulkan_caps.summary_line();
+        self.status_message = msg.clone();
+        self.mark_dirty();
+        msg
+    }
+
+    pub fn set_gfx_backend(&mut self, id: i32) -> Result<String, String> {
+        if id == 1 {
+            self.vulkan_caps = crate::vulkan_backend::probe_vulkan();
+            if self.vulkan_caps.available && self.vulkan_caps.compute_queue_family.is_some() {
+                self.gfx_backend = GfxBackend::VulkanPlanned;
+                let msg = format!(
+                    "Vulkan Compute Ready ({}) | Raster: GLES 3.0",
+                    self.vulkan_caps.device_name
+                );
+                self.status_message = msg.clone();
+                self.mark_dirty();
+                Ok(msg)
+            } else {
+                self.gfx_backend = GfxBackend::OpenGlEs3;
+                Err(self.vulkan_caps.summary_line())
+            }
+        } else {
+            self.gfx_backend = GfxBackend::OpenGlEs3;
+            let msg = "Active backend: OpenGL ES 3.0".to_string();
+            self.status_message = msg.clone();
+            self.mark_dirty();
+            Ok(msg)
+        }
+    }
+
+    /// Dispatches parallel Compute Kernels: `0 = Sculpt Smooth`, `1 = Physics Burst`, `2 = Render Vertex AO`.
+    pub fn run_compute_kernel(&mut self, kind: i32) -> Result<String, String> {
+        let rep = match kind {
+            0 => {
+                self.scene.push_undo();
+                let o = self.scene.selected_mut().ok_or("Select a mesh to smooth")?;
+                let r = crate::compute_kernels::compute_sculpt_smooth(o.mesh_mut(), 0.45, 2);
+                self.mark_dirty();
+                r
+            }
+            1 => {
+                let (r, _) = crate::compute_kernels::compute_physics_burst(2048, 12, self.sim.gravity);
+                r
+            }
+            _ => {
+                self.scene.push_undo();
+                let o = self.scene.selected().ok_or("Select a mesh to bake AO")?;
+                let (r, colors) = crate::compute_kernels::compute_render_vertex_ao(&o.mesh);
+                if let Some(om) = self.scene.selected_mut() {
+                    om.vertex_colors = colors;
+                    om.mesh_mut().bump_revision();
+                }
+                self.mark_dirty();
+                r
+            }
+        };
+        let msg = rep.to_status();
+        self.status_message = msg.clone();
+        Ok(msg)
+    }
 }

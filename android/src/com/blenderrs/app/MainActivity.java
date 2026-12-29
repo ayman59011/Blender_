@@ -402,7 +402,7 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT
         ));
 
-        // 8. Home / Welcome screen overlay (v2.4.0)
+        // 8. Home / Welcome screen overlay (v3.0.0)
         homeScreenOverlay = buildHomeScreen();
         applyChromeDir(homeScreenOverlay);
         homeScreenOverlay.setVisibility(View.VISIBLE);
@@ -2097,6 +2097,28 @@ public class MainActivity extends Activity {
         v2Row3.addView(splitBtn, rowLp(1f));
         v2Row3.addView(settingsBtn, rowLp(1f));
         v2Section.addView(v2Row3);
+
+        v2Section.addView(sectionHeader(Strings.t("VULKAN & COMPUTE (v3.0)", "محرك Vulkan والحوسبة (v3.0)")));
+        LinearLayout vkRow = new LinearLayout(this);
+        TextView vkProbeBtn = chipButton(Strings.t("Probe Vulkan", "فحص Vulkan"), 0xFF5A2E42, Color.WHITE);
+        vkProbeBtn.setOnClickListener(v -> showVulkanInfoDialog());
+        TextView vkUseBtn = chipButton(Strings.t("Compute Mode", "تفعيل الحوسبة"), 0xFF284858, COL_CYAN);
+        vkUseBtn.setOnClickListener(v -> runResultAndSync(() -> NativeBridge.setGfxBackend(1)));
+        vkRow.addView(vkProbeBtn, rowLp(1f));
+        vkRow.addView(vkUseBtn, rowLp(1f));
+        v2Section.addView(vkRow);
+
+        LinearLayout cmpRow = new LinearLayout(this);
+        TextView cSmooth = chipButton(Strings.t("Smooth", "تنعيم"), COL_BTN, 0xFF9EFFCC);
+        cSmooth.setOnClickListener(v -> runResultAndSync(() -> NativeBridge.runComputeKernel(0)));
+        TextView cPhys = chipButton(Strings.t("Physics", "فيزياء"), COL_BTN, 0xFFFFDFB5);
+        cPhys.setOnClickListener(v -> runResultAndSync(() -> NativeBridge.runComputeKernel(1)));
+        TextView cAo = chipButton(Strings.t("Bake AO", "إضاءة AO"), COL_BTN, COL_CYAN);
+        cAo.setOnClickListener(v -> runResultAndSync(() -> NativeBridge.runComputeKernel(2)));
+        cmpRow.addView(cSmooth, rowLp(1f));
+        cmpRow.addView(cPhys, rowLp(1f));
+        cmpRow.addView(cAo, rowLp(1f));
+        v2Section.addView(cmpRow);
         content.addView(v2Section);
 
         // --- MATERIAL ---
@@ -4496,7 +4518,7 @@ public class MainActivity extends Activity {
         card.addView(title);
 
         TextView sub = new TextView(this);
-        sub.setText(Strings.t("Pure Rust 3D Editor · v2.4.0", "محرر ثلاثي الأبعاد بـ Rust · v2.4.0"));
+        sub.setText(Strings.t("Pure Rust 3D Editor · v3.0.0", "محرر ثلاثي الأبعاد بـ Rust · v3.0.0"));
         sub.setTextColor(COL_MUTED);
         sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         sub.setPadding(0, dp(4), 0, dp(18));
@@ -4794,7 +4816,7 @@ public class MainActivity extends Activity {
         box.addView(undoRow);
 
         new AlertDialog.Builder(this)
-                .setTitle(Strings.t("Settings (v2.4.0)", "الإعدادات (v2.4.0)"))
+                .setTitle(Strings.t("Settings (v3.0.0)", "الإعدادات (v3.0.0)"))
                 .setView(box)
                 .setPositiveButton(Strings.t("AR / EN", "تبديل اللغة"), (d, w) -> {
                     Strings.toggle(this);
@@ -4802,6 +4824,21 @@ public class MainActivity extends Activity {
                 })
                 .setNegativeButton(Strings.close(), null)
                 .show();
+    }
+
+    private void showVulkanInfoDialog() {
+        glView.queueEvent(() -> {
+            final String info = NativeBridge.probeVulkanCaps();
+            runOnUiThread(() -> new AlertDialog.Builder(this)
+                    .setTitle(Strings.t("Vulkan & Compute Hardware (v3.0.0)", "عتاد Vulkan والحوسبة (v3.0.0)"))
+                    .setMessage(info + "\n\n" + Strings.t(
+                            "Viewport rasterization stays on OpenGL ES 3.0 for universal stability. Parallel Compute Kernels run via multi-core Rust threads today.",
+                            "يبقى تصيير المشهد على OpenGL ES 3.0 لأقصى استقرار، بينما تعمل نوى الحوسبة المتوازية عبر خيوط Rust متعددة الأنوية."))
+                    .setPositiveButton(Strings.t("Use GLES3", "استخدام GLES3"), (d, w) ->
+                            runResultAndSync(() -> NativeBridge.setGfxBackend(0)))
+                    .setNegativeButton(Strings.close(), null)
+                    .show());
+        });
     }
 
     private interface IntCallback {

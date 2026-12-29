@@ -245,7 +245,8 @@
 
 ### المرحلة 16 (`v2.0`) — البرمجة الإجرائية، الأجهزة اللوحية، ومكتبة الأصول ✅ (الأساس مكتمل ضمن `v2.0.0`)
 *الهدف: وصول التطبيق لمستوى منتج متكامل مع نواة Rust نقية بدون مكتبات خارجية.*
-- [ ] **مُصيّر `Vulkan` اختياري** بجانب `OpenGL ES 3.0` (تم تجهيز تجريد `GfxBackend` في `src/v2_ecosystem.rs`، وتنفيذ مسار Vulkan الفعلي مخطط لتحديث مستقبلي).
+- [x] **مُصيّر `Vulkan` اختياري (`v3.0.0`):** محمّل `libvulkan.so` ديناميكي نقي بـ Rust (`src/vulkan_backend.rs`) يكتشف الـ GPU وإصدار Vulkan وطابور الحوسبة `VK_QUEUE_COMPUTE_BIT`، مع إبقاء التصيير على `OpenGL ES 3.0` لأقصى استقرار.
+- [x] **نوى الحوسبة المتوازية (`Compute Kernels` — `v3.0.0`):** في `src/compute_kernels.rs` لنحت التنعيم المتوازي (`SculptSmooth`) والفيزياء (`PhysicsBurst`) وإضاءة الانسداد المحيطي (`RenderVertexAO`).
 - [x] **محرك سكربتات خفيف وآمن (Pure-Rust Procedural DSL):** أوامر `add/move/rot/scale/color/mat/scatter/repeat` مع أمثلة جاهزة.
 - [x] **دعم الأجهزة اللوحية و`Samsung DeX`:** اختصارات لوحة المفاتيح (`G/R/S/X/Y/Z/Tab/Space/Ctrl+Z/Ctrl+Shift+Z/Delete/H`).
 - [x] **مكتبة الأصول المحلية (`Asset Browser`):** 6 أصول جاهزة (`Gold Orb`, `Obsidian`, `Oak Pillar`, `Neon Cone`, `Clay Bust`, `Pedestal`) للإدراج بنقرة واحدة.

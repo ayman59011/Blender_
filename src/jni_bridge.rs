@@ -161,7 +161,7 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_onSurfaceCreated(
         match Renderer::new() {
             Ok(r) => {
                 app.renderer = Some(r);
-                log_info("Rust Renderer v2.4.0 ready");
+                log_info("Rust Renderer v3.0.0 ready");
             }
             Err(e) => {
                 log_error(&format!("Renderer init error: {e}"));
@@ -2476,5 +2476,44 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_renderSplitViewPng(
         )
     });
     unsafe { new_jbyte_array(env, &bytes) }
+}
+
+// =========================================================================
+// v3.0.0: Vulkan Runtime Probe & Parallel Compute Kernels
+// =========================================================================
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_probeVulkanCaps(
+    env: JNIEnv,
+    _cls: JClass,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| app.engine.probe_vulkan_backend());
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_setGfxBackend(
+    env: JNIEnv,
+    _cls: JClass,
+    backendId: JInt,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let r = app.engine.set_gfx_backend(backendId);
+        result_to_msg(&mut app.engine, r)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_runComputeKernel(
+    env: JNIEnv,
+    _cls: JClass,
+    kind: JInt,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let r = app.engine.run_compute_kernel(kind);
+        result_to_msg(&mut app.engine, r)
+    });
+    unsafe { new_jstring(env, &msg) }
 }
 

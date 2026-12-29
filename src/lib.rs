@@ -5,8 +5,10 @@ pub mod bmesh;
 pub mod boolean_csg;
 pub mod bvh;
 pub mod camera;
+pub mod compute_kernels;
 pub mod curves_gen;
 pub mod edit;
+pub mod vulkan_backend;
 pub mod engine;
 pub mod engine_edit;
 pub mod engine_mod_sculpt;
@@ -1406,5 +1408,33 @@ mod tests {
         // 3. Split View secondary camera PNG
         let png = eng.render_split_view_png(2, 64, 48);
         assert_eq!(&png[0..8], &[137, 80, 78, 71, 13, 10, 26, 10], "valid PNG magic");
+    }
+
+    #[test]
+    fn test_v30_vulkan_probe_and_compute_kernels() {
+        use crate::engine::Engine;
+
+        let mut eng = Engine::default();
+        // 1. Vulkan probe returns clean structured JSON & summary
+        let info = eng.probe_vulkan_backend();
+        assert!(!info.is_empty());
+        assert!(eng.vulkan_caps.to_json().contains("\"available\""));
+        assert!(eng.set_gfx_backend(0).is_ok());
+
+        // 2. Sculpt Smooth parallel compute kernel
+        let r0 = eng.run_compute_kernel(0).expect("smooth kernel");
+        assert!(r0.contains("SculptSmooth"));
+
+        // 3. Physics Burst parallel compute kernel
+        let r1 = eng.run_compute_kernel(1).expect("physics kernel");
+        assert!(r1.contains("PhysicsBurst"));
+
+        // 4. Render Vertex AO parallel compute kernel
+        let r2 = eng.run_compute_kernel(2).expect("ao kernel");
+        assert!(r2.contains("RenderVertexAO"));
+        assert_eq!(
+            eng.scene.selected().unwrap().vertex_colors.len(),
+            eng.scene.selected().unwrap().mesh.vertices.len()
+        );
     }
 }

@@ -189,6 +189,10 @@ pub struct Engine {
     pub sim: crate::sim_proc::SimState,
     pub compositor: crate::render_bridge::CompositorSettings,
 
+    // v3.0.0 Vulkan capability probe & Compute Backend selection
+    pub gfx_backend: crate::v2_ecosystem::GfxBackend,
+    pub vulkan_caps: crate::vulkan_backend::VulkanCaps,
+
     clipboard: Vec<ClipboardItem>,
     pub(crate) drag_mode: DragMode,
     pub(crate) down_pos: Vec2,
@@ -254,6 +258,8 @@ impl Default for Engine {
             rig: crate::rig_state::RigState::default(),
             sim: crate::sim_proc::SimState::new(),
             compositor: crate::render_bridge::CompositorSettings::default(),
+            gfx_backend: crate::v2_ecosystem::GfxBackend::OpenGlEs3,
+            vulkan_caps: crate::vulkan_backend::VulkanCaps::default(),
             clipboard: Vec::new(),
             drag_mode: DragMode::None,
             down_pos: Vec2::ZERO,
