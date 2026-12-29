@@ -1398,6 +1398,16 @@ public class MainActivity extends Activity {
         TextView remeshBtn = fullWidthButton(Strings.voxelRemesh(), 0xFF284252, COL_CYAN);
         remeshBtn.setOnClickListener(v -> runResultAndSync(() -> NativeBridge.sculptVoxelRemesh(curRemeshRes)));
         sculptSection.addView(remeshBtn);
+
+        LinearLayout v46Row = new LinearLayout(this);
+        TextView mrBtn = chipButton(Strings.t("Multires +1", "تفاصيل +1"), 0xFF2D4C52, COL_CYAN);
+        mrBtn.setOnClickListener(v -> runResultAndSync(NativeBridge::sculptMultiresSubdivide));
+        TextView retopoBtn = chipButton(Strings.t("Retopo Snap", "التصاق إعادة الشبكة"), 0xFF3E3454, Color.WHITE);
+        retopoBtn.setOnClickListener(v -> runResultAndSync(NativeBridge::sculptRetopoSnap));
+        v46Row.addView(mrBtn, rowLp(1f));
+        v46Row.addView(retopoBtn, rowLp(1f));
+        sculptSection.addView(v46Row);
+
         content.addView(sculptSection);
 
         // --- UV UNWRAP & CHANNELS (v0.8) ---
@@ -1976,6 +1986,12 @@ public class MainActivity extends Activity {
         rigSection.addView(boneRotXBar);
         rigSection.addView(boneRotYBar);
         rigSection.addView(boneRotZBar);
+
+        TextView humRigBtn = fullWidthButton(
+                Strings.t("Auto-Rig Humanoid (15 Bones · v4.7)", "هيكل بشري تلقائي (15 عظمة · v4.7)"),
+                0xFF285546, 0xFF9EFFCC);
+        humRigBtn.setOnClickListener(v -> runResultAndSync(NativeBridge::addHumanoidArmature));
+        rigSection.addView(humRigBtn);
 
         TextView savePoseBtn = fullWidthButton(Strings.savePose(), 0xFF2D4C5A, Color.WHITE);
         savePoseBtn.setOnClickListener(v -> runResultAndSync(() -> NativeBridge.poseSave("")));
@@ -4876,7 +4892,7 @@ public class MainActivity extends Activity {
         card.addView(title);
 
         TextView sub = new TextView(this);
-        sub.setText(Strings.t("Pure Rust 3D Editor · v4.5.0", "محرر ثلاثي الأبعاد بـ Rust · v4.5.0"));
+        sub.setText(Strings.t("Pure Rust 3D Editor · v4.7.0", "محرر ثلاثي الأبعاد بـ Rust · v4.7.0"));
         sub.setTextColor(COL_MUTED);
         sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         sub.setPadding(0, dp(4), 0, dp(18));
@@ -5197,7 +5213,7 @@ public class MainActivity extends Activity {
         box.addView(themeRow);
 
         new AlertDialog.Builder(this)
-                .setTitle(Strings.t("Settings (v4.5.0)", "الإعدادات (v4.5.0)"))
+                .setTitle(Strings.t("Settings (v4.7.0)", "الإعدادات (v4.7.0)"))
                 .setView(box)
                 .setPositiveButton(Strings.t("AR / EN", "تبديل اللغة"), (d, w) -> {
                     Strings.toggle(this);
@@ -5223,7 +5239,7 @@ public class MainActivity extends Activity {
         glView.queueEvent(() -> {
             final String info = NativeBridge.probeVulkanCaps();
             runOnUiThread(() -> new AlertDialog.Builder(this)
-                    .setTitle(Strings.t("Vulkan & Compute Hardware (v4.5.0)", "عتاد Vulkan والحوسبة (v4.5.0)"))
+                    .setTitle(Strings.t("Vulkan & Compute Hardware (v4.7.0)", "عتاد Vulkan والحوسبة (v4.7.0)"))
                     .setMessage(info + "\n\n" + Strings.t(
                             "Viewport rasterization stays on OpenGL ES 3.0 for universal stability. All 3 embedded SPIR-V compute kernels (SculptSmooth, PhysicsBurst, RenderVertexAO) execute on Vulkan GPU compute when available, with automatic multi-core Rust CPU fallback.",
                             "يبقى تصيير المشهد على OpenGL ES 3.0 لأقصى استقرار. تعمل الآن جميع نوى SPIR-V الثلاث (التنعيم، الفيزياء، و AO) عبر Vulkan GPU Compute عند توفره، مع تراجع تلقائي لخيوط Rust على المعالج."))
@@ -5239,7 +5255,7 @@ public class MainActivity extends Activity {
         glView.queueEvent(() -> {
             final String report = NativeBridge.runComputeBenchmark();
             runOnUiThread(() -> new AlertDialog.Builder(this)
-                    .setTitle(Strings.t("Compute Benchmark (v4.5.0)", "نتيجة قياس السرعة (v4.5.0)"))
+                    .setTitle(Strings.t("Compute Benchmark (v4.7.0)", "نتيجة قياس السرعة (v4.7.0)"))
                     .setMessage(report)
                     .setPositiveButton(Strings.close(), null)
                     .show());

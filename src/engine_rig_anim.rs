@@ -76,6 +76,22 @@ impl Engine {
         Ok(self.status_message.clone())
     }
 
+    /// v4.7.0: Spawns a 15-bone humanoid skeleton preset ready for Auto-Rig skinning.
+    pub fn add_humanoid_armature(&mut self) -> Result<String, String> {
+        let mut mesh = Mesh::icosphere(0.09, 1);
+        mesh.bump_revision();
+        self.scene.push_undo();
+        let id = self.scene.add_object_no_undo("HumanoidRig", mesh);
+        self.rig.armatures.insert(id, ArmatureData::humanoid());
+        if let Some(o) = self.scene.find_mut(id) {
+            o.material.base_color = [0.25, 0.92, 0.65];
+        }
+        self.scene.select_only(id);
+        self.status_message = "Added Humanoid Rig (15 bones)".to_string();
+        self.touch_rig();
+        Ok(self.status_message.clone())
+    }
+
     pub fn armature_add_bone(&mut self) -> Result<String, String> {
         let a = self.arm_mut()?;
         let parent = if a.bones.is_empty() { None } else { Some(a.active_bone.min(a.bones.len() - 1)) };

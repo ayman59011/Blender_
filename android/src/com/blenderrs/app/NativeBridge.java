@@ -253,6 +253,11 @@ public final class NativeBridge {
     public static native String setActiveCollider(int shapeId);
     public static native String spawnParticleBurst(int count);
 
+    // v4.6.0 & v4.7.0: Multiresolution, Retopo Snap & Auto-Rig Humanoid
+    public static native String sculptMultiresSubdivide();
+    public static native String sculptRetopoSnap();
+    public static native String addHumanoidArmature();
+
     public static native void undo();
     public static native void redo();
     public static native void onTrimMemory(int level);

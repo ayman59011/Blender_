@@ -161,7 +161,7 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_onSurfaceCreated(
         match Renderer::new() {
             Ok(r) => {
                 app.renderer = Some(r);
-                log_info("Rust Renderer v4.5.0 ready");
+                log_info("Rust Renderer v4.7.0 ready");
             }
             Err(e) => {
                 log_error(&format!("Renderer init error: {e}"));
@@ -2674,6 +2674,42 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_spawnParticleBurst(
 ) -> JString {
     let msg = with_app("ERR:Panic".to_string(), |app| {
         let r = app.engine.spawn_particle_burst(count);
+        result_to_msg(&mut app.engine, r)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_sculptMultiresSubdivide(
+    env: JNIEnv,
+    _cls: JClass,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let r = app.engine.sculpt_multires_subdivide();
+        result_to_msg(&mut app.engine, r)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_sculptRetopoSnap(
+    env: JNIEnv,
+    _cls: JClass,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let r = app.engine.sculpt_retopo_snap();
+        result_to_msg(&mut app.engine, r)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_addHumanoidArmature(
+    env: JNIEnv,
+    _cls: JClass,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let r = app.engine.add_humanoid_armature();
         result_to_msg(&mut app.engine, r)
     });
     unsafe { new_jstring(env, &msg) }

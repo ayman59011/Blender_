@@ -153,6 +153,33 @@ impl ArmatureData {
         a
     }
 
+    /// v4.7.0: 15-bone humanoid skeleton ready for Auto-Rig skinning & animation.
+    pub fn humanoid() -> Self {
+        let mut a = Self::default();
+        // Spine chain (0..4)
+        a.bones.push(Bone::new("Hips", -1, Vec3::new(0.0, 0.90, 0.0), Vec3::new(0.0, 1.08, 0.0)));
+        a.bones.push(Bone::new("Spine", 0, Vec3::new(0.0, 1.08, 0.0), Vec3::new(0.0, 1.28, 0.0)));
+        a.bones.push(Bone::new("Chest", 1, Vec3::new(0.0, 1.28, 0.0), Vec3::new(0.0, 1.50, 0.0)));
+        a.bones.push(Bone::new("Neck", 2, Vec3::new(0.0, 1.50, 0.0), Vec3::new(0.0, 1.62, 0.0)));
+        a.bones.push(Bone::new("Head", 3, Vec3::new(0.0, 1.62, 0.0), Vec3::new(0.0, 1.85, 0.0)));
+        // Left arm (5..7)
+        a.bones.push(Bone::new("Shoulder.L", 2, Vec3::new(0.08, 1.46, 0.0), Vec3::new(0.22, 1.46, 0.0)));
+        a.bones.push(Bone::new("UpperArm.L", 5, Vec3::new(0.22, 1.46, 0.0), Vec3::new(0.48, 1.46, 0.0)));
+        a.bones.push(Bone::new("Forearm.L", 6, Vec3::new(0.48, 1.46, 0.0), Vec3::new(0.74, 1.46, 0.0)));
+        // Right arm (8..10)
+        a.bones.push(Bone::new("Shoulder.R", 2, Vec3::new(-0.08, 1.46, 0.0), Vec3::new(-0.22, 1.46, 0.0)));
+        a.bones.push(Bone::new("UpperArm.R", 8, Vec3::new(-0.22, 1.46, 0.0), Vec3::new(-0.48, 1.46, 0.0)));
+        a.bones.push(Bone::new("Forearm.R", 9, Vec3::new(-0.48, 1.46, 0.0), Vec3::new(-0.74, 1.46, 0.0)));
+        // Left leg (11..12)
+        a.bones.push(Bone::new("Thigh.L", 0, Vec3::new(0.11, 0.90, 0.0), Vec3::new(0.11, 0.48, 0.0)));
+        a.bones.push(Bone::new("Shin.L", 11, Vec3::new(0.11, 0.48, 0.0), Vec3::new(0.11, 0.04, 0.0)));
+        // Right leg (13..14)
+        a.bones.push(Bone::new("Thigh.R", 0, Vec3::new(-0.11, 0.90, 0.0), Vec3::new(-0.11, 0.48, 0.0)));
+        a.bones.push(Bone::new("Shin.R", 13, Vec3::new(-0.11, 0.48, 0.0), Vec3::new(-0.11, 0.04, 0.0)));
+        a.active_bone = 0;
+        a
+    }
+
     pub fn bump(&mut self) {
         self.revision = self.revision.wrapping_add(1);
     }

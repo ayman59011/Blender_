@@ -548,6 +548,91 @@ impl Engine {
         }
         ok
     }
+
+    /// v4.6.0: Steps up mesh detail by one Catmull-Clark/simple subdivision level (Multires +1).
+    pub fn sculpt_multires_subdivide(&mut self) -> Result<String, String> {
+        let id = if self.mode == InteractionMode::Sculpt {
+            self.sculpt_session.object_id
+        } else {
+            self.scene.active_id
+        }
+        .ok_or("No object selected")?;
+        let cur_tris = self.scene.find(id).ok_or("Object missing")?.mesh.tri_count();
+        if cur_tris > 40_000 {
+            return Err("Mesh already high-res (>40k tris)".to_string());
+        }
+        self.scene.push_undo();
+        let sub = crate::modifiers::Modifier::default_of(0, crate::modifiers::ModifierKind::Subsurf);
+        let new_mesh = {
+            let obj = self.scene.find(id).ok_or("Object missing")?;
+            crate::modifiers::apply_modifier(&obj.mesh, &sub)
+        };
+        let (nv, nt) = (new_mesh.vertices.len(), new_mesh.tri_count());
+        if let Some(obj) = self.scene.find_mut(id) {
+            obj.mesh = std::sync::Arc::new(new_mesh);
+            obj.mesh_mut().bump_revision();
+            if self.mode == InteractionMode::Sculpt {
+                self.sculpt_session.ensure_buffers(nv, nt);
+                self.sculpt_bvh = Some(crate::bvh::Bvh::build(&obj.mesh));
+            }
+        }
+        let msg = format!("Multires +1: {nv} verts, {nt} tris");
+        self.status_message = msg.clone();
+        self.mark_dirty();
+        Ok(msg)
+    }
+
+    /// v4.6.0: Projects active mesh vertices onto the nearest surface vertex of a second selected object.
+    pub fn sculpt_retopo_snap(&mut self) -> Result<String, String> {
+        let active_id = self.scene.active_id.ok_or("Select target and high-poly mesh")?;
+        let high_id = self
+            .scene
+            .selected_ids
+            .iter()
+            .copied()
+            .find(|&oid| oid != active_id)
+            .ok_or("Select 2 objects (High-poly + Low-poly active)")?;
+        let high_world = self.scene.world_matrix(high_id);
+        let low_inv = self.scene.world_matrix(active_id).inverse().unwrap_or(crate::math::Mat4::IDENTITY);
+        let high_pts: Vec<crate::math::Vec3> = self
+            .scene
+            .find(high_id)
+            .ok_or("High-poly missing")?
+            .mesh
+            .vertices
+            .iter()
+            .map(|v| high_world.transform_point(crate::math::Vec3::new(v.pos[0], v.pos[1], v.pos[2])))
+            .collect();
+        if high_pts.is_empty() {
+            return Err("High-poly mesh is empty".to_string());
+        }
+        self.scene.push_undo();
+        let low_world = self.scene.world_matrix(active_id);
+        let mut snapped = 0usize;
+        if let Some(obj) = self.scene.find_mut(active_id) {
+            let m = obj.mesh_mut();
+            for v in &mut m.vertices {
+                let wp = low_world.transform_point(crate::math::Vec3::new(v.pos[0], v.pos[1], v.pos[2]));
+                let mut best = wp;
+                let mut best_d2 = f32::MAX;
+                for &hp in &high_pts {
+                    let d2 = (hp - wp).length_sq();
+                    if d2 < best_d2 {
+                        best_d2 = d2;
+                        best = hp;
+                    }
+                }
+                v.pos = low_inv.transform_point(best).to_array();
+                snapped += 1;
+            }
+            m.recompute_normals();
+            m.bump_revision();
+        }
+        let msg = format!("Retopo Snap: {snapped} verts");
+        self.status_message = msg.clone();
+        self.mark_dirty();
+        Ok(msg)
+    }
 }
 
 use crate::engine::Engine;

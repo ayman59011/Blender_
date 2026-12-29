@@ -1635,4 +1635,31 @@ mod tests {
         assert!(pb.contains("8 particles"));
         assert_eq!(eng.scene.objects.len(), before + 8);
     }
+
+    #[test]
+    fn test_v46_v47_multires_retopo_and_humanoid_rig() {
+        use crate::engine::Engine;
+
+        let mut eng = Engine::default();
+        let low_id = eng.scene.objects[0].id;
+        let orig_tris = eng.scene.objects[0].mesh.tri_count();
+
+        // 1. v4.6 Multires +1 increases subdivision density
+        let mr = eng.sculpt_multires_subdivide().expect("multires");
+        assert!(mr.contains("Multires +1"), "{mr}");
+        assert!(eng.scene.find(low_id).unwrap().mesh.tri_count() > orig_tris);
+
+        // 2. v4.6 Retopo Snap projects low-poly onto second selected mesh
+        let high_id = eng.scene.add_object_no_undo("HighPoly", Mesh::uv_sphere(1.5, 16, 12));
+        eng.scene.selected_ids = vec![high_id, low_id];
+        eng.scene.active_id = Some(low_id);
+        let rs = eng.sculpt_retopo_snap().expect("retopo snap");
+        assert!(rs.contains("Retopo Snap"), "{rs}");
+
+        // 3. v4.7 Auto-Rig Humanoid creates 15-bone skeleton
+        let hr = eng.add_humanoid_armature().expect("humanoid rig");
+        assert!(hr.contains("15 bones"), "{hr}");
+        let arm_id = eng.scene.active_id.unwrap();
+        assert_eq!(eng.rig.armatures.get(&arm_id).unwrap().bones.len(), 15);
+    }
 }
