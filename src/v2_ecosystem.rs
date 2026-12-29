@@ -612,4 +612,51 @@ impl Engine {
         self.status_message = format!("Bench: CPU {cpu_ms:.2}ms");
         msg
     }
+
+    /// v5.9.0: Generates a comprehensive Studio Diagnostics & Scene Health report.
+    pub fn studio_diagnostics_report(&self) -> String {
+        let obj_count = self.scene.objects.len();
+        let vis_count = self.scene.objects.iter().filter(|o| o.visible).count();
+        let total_verts: usize = self.scene.objects.iter().map(|o| o.mesh.vertices.len()).sum();
+        let total_tris: usize = self.scene.objects.iter().map(|o| o.mesh.tri_count()).sum();
+        let total_bones: usize = self.rig.armatures.values().map(|a| a.bones.len()).sum();
+        let total_constraints: usize = self.rig.armatures.values().map(|a| a.constraints.len()).sum();
+        let total_shape_keys: usize = self.rig.shape_keys.values().map(|v| v.len()).sum();
+        format!(
+            concat!(
+                "=== Blender RS v5.9.0 Diagnostics ===\n",
+                "Backend: GLES 3.0 + {}\n",
+                "GPU: {}\n",
+                "SPIR-V: {}\n\n",
+                "Scene: {} objs ({} vis)\n",
+                "Geometry: {} verts | {} tris\n",
+                "Cameras: {} | Lights: {}\n",
+                "Rigging: {} armatures | {} bones | {} constraints\n",
+                "Animation: {} tracks | {} shape keys | {} NLA clips\n",
+                "Simulation: {} rigid | {} cloth | {} fluid surfaces\n",
+                "Shader: {} | Exposure: {:.2} | Vignette: {:.2}"
+            ),
+            if self.vulkan_caps.available { "Vulkan Compute" } else { "CPU Compute" },
+            if self.vulkan_caps.device_name.is_empty() { "Not probed" } else { &self.vulkan_caps.device_name },
+            crate::vulkan_compute::spirv_summary(),
+            obj_count,
+            vis_count,
+            total_verts,
+            total_tris,
+            self.rig.cameras.len(),
+            self.scene.objects.iter().filter(|o| o.light.is_some()).count(),
+            self.rig.armatures.len(),
+            total_bones,
+            total_constraints,
+            self.rig.anim.tracks.len(),
+            total_shape_keys,
+            self.rig.nla_clips.len(),
+            self.sim.rigid_bodies.len(),
+            self.sim.cloths.len(),
+            self.sim.fluid_ids.len(),
+            self.shader_graph.name,
+            self.env.pp.exposure,
+            self.env.pp.vignette_strength
+        )
+    }
 }

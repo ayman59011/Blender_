@@ -461,4 +461,57 @@ impl Engine {
         self.mark_dirty();
         Ok(msg)
     }
+
+    /// v5.8.0: Applies curated cinematic post-process presets (`0=Clean`, `1=Cinema`, `2=Dreamy`, `3=Noir`).
+    pub fn set_cinematic_preset(&mut self, preset: i32) -> Result<String, String> {
+        let pp = &mut self.env.pp;
+        let name = match preset {
+            0 => {
+                pp.bloom_enabled = false;
+                pp.bloom_strength = 0.0;
+                pp.vignette_strength = 0.0;
+                pp.ssao_enabled = false;
+                pp.fxaa_enabled = true;
+                pp.color_balance = [1.0, 1.0, 1.0];
+                pp.exposure = 1.0;
+                "Clean"
+            }
+            1 => {
+                pp.bloom_enabled = true;
+                pp.bloom_strength = 0.28;
+                pp.vignette_strength = 0.35;
+                pp.ssao_enabled = true;
+                pp.ssao_strength = 0.55;
+                pp.fxaa_enabled = true;
+                pp.color_balance = [1.06, 1.01, 0.94];
+                pp.exposure = 1.08;
+                "Cinema"
+            }
+            2 => {
+                pp.bloom_enabled = true;
+                pp.bloom_strength = 0.65;
+                pp.vignette_strength = 0.25;
+                pp.ssao_enabled = false;
+                pp.fxaa_enabled = true;
+                pp.color_balance = [1.08, 1.03, 1.06];
+                pp.exposure = 1.18;
+                "Dreamy"
+            }
+            _ => {
+                pp.bloom_enabled = true;
+                pp.bloom_strength = 0.20;
+                pp.vignette_strength = 0.62;
+                pp.ssao_enabled = true;
+                pp.ssao_strength = 0.85;
+                pp.fxaa_enabled = true;
+                pp.color_balance = [0.92, 0.95, 1.02];
+                pp.exposure = 0.88;
+                "Noir"
+            }
+        };
+        let msg = format!("Cinematic Look: {name}");
+        self.status_message = msg.clone();
+        self.mark_dirty();
+        Ok(msg)
+    }
 }

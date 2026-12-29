@@ -2359,6 +2359,18 @@ public class MainActivity extends Activity {
             runResultAndSync(() -> NativeBridge.setColorManagement(m));
         }, 0xFF3E3524));
 
+        renderBridgeSection.addView(smallLabel(Strings.t("Cinematic Look (v5.8)", "المظهر السينمائي (v5.8)")));
+        String[] cinNames = {
+                Strings.t("Clean", "صافي"),
+                Strings.t("Cinema", "سينما"),
+                Strings.t("Dreamy", "حالم"),
+                Strings.t("Noir", "داكن")
+        };
+        renderBridgeSection.addView(buttonGrid(cinNames, 4, idx -> {
+            final int p = idx;
+            runResultAndSync(() -> NativeBridge.setCinematicPreset(p));
+        }, 0xFF3E2D44));
+
         wsRenderBridge = renderBridgeSection;
         content.addView(renderBridgeSection);
 
@@ -2422,6 +2434,28 @@ public class MainActivity extends Activity {
                 0xFF2D3E52, 0xFFFFE59E);
         benchBtn.setOnClickListener(v -> runBenchmarkDialog());
         v2Section.addView(benchBtn);
+
+        TextView diagBtn = fullWidthButton(
+                Strings.t("Studio Diagnostics (v5.9)", "تقرير تشخيص الاستوديو (v5.9)"),
+                0xFF2B463A, 0xFF9EFFCC);
+        diagBtn.setOnClickListener(v -> glView.queueEvent(() -> {
+            final String report = NativeBridge.getStudioDiagnostics();
+            runOnUiThread(() -> {
+                TextView tv = new TextView(this);
+                tv.setText(report);
+                tv.setTypeface(Typeface.MONOSPACE);
+                tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+                tv.setTextColor(0xFFD6E4F0);
+                tv.setTextIsSelectable(true);
+                tv.setPadding(dp(12), dp(12), dp(12), dp(12));
+                new AlertDialog.Builder(this)
+                        .setTitle(Strings.t("Studio Diagnostics (v5.9.0)", "تشخيص الاستوديو (v5.9.0)"))
+                        .setView(tv)
+                        .setPositiveButton(Strings.close(), null)
+                        .show();
+            });
+        }));
+        v2Section.addView(diagBtn);
 
         wsV2Section = v2Section;
         content.addView(v2Section);
@@ -5024,7 +5058,7 @@ public class MainActivity extends Activity {
         card.addView(title);
 
         TextView sub = new TextView(this);
-        sub.setText(Strings.t("Pure Rust 3D Editor · v5.7.0", "محرر ثلاثي الأبعاد بـ Rust · v5.7.0"));
+        sub.setText(Strings.t("Pure Rust 3D Editor · v5.9.0", "محرر ثلاثي الأبعاد بـ Rust · v5.9.0"));
         sub.setTextColor(COL_MUTED);
         sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         sub.setPadding(0, dp(4), 0, dp(18));
@@ -5345,7 +5379,7 @@ public class MainActivity extends Activity {
         box.addView(themeRow);
 
         new AlertDialog.Builder(this)
-                .setTitle(Strings.t("Settings (v5.7.0)", "الإعدادات (v5.7.0)"))
+                .setTitle(Strings.t("Settings (v5.9.0)", "الإعدادات (v5.9.0)"))
                 .setView(box)
                 .setPositiveButton(Strings.t("AR / EN", "تبديل اللغة"), (d, w) -> {
                     Strings.toggle(this);
@@ -5371,7 +5405,7 @@ public class MainActivity extends Activity {
         glView.queueEvent(() -> {
             final String info = NativeBridge.probeVulkanCaps();
             runOnUiThread(() -> new AlertDialog.Builder(this)
-                    .setTitle(Strings.t("Vulkan & Compute Hardware (v5.7.0)", "عتاد Vulkan والحوسبة (v5.7.0)"))
+                    .setTitle(Strings.t("Vulkan & Compute Hardware (v5.9.0)", "عتاد Vulkan والحوسبة (v5.9.0)"))
                     .setMessage(info + "\n\n" + Strings.t(
                             "Viewport rasterization stays on OpenGL ES 3.0 for universal stability. All 3 embedded SPIR-V compute kernels (SculptSmooth, PhysicsBurst, RenderVertexAO) execute on Vulkan GPU compute when available, with automatic multi-core Rust CPU fallback.",
                             "يبقى تصيير المشهد على OpenGL ES 3.0 لأقصى استقرار. تعمل الآن جميع نوى SPIR-V الثلاث (التنعيم، الفيزياء، و AO) عبر Vulkan GPU Compute عند توفره، مع تراجع تلقائي لخيوط Rust على المعالج."))
@@ -5387,7 +5421,7 @@ public class MainActivity extends Activity {
         glView.queueEvent(() -> {
             final String report = NativeBridge.runComputeBenchmark();
             runOnUiThread(() -> new AlertDialog.Builder(this)
-                    .setTitle(Strings.t("Compute Benchmark (v5.7.0)", "نتيجة قياس السرعة (v5.7.0)"))
+                    .setTitle(Strings.t("Compute Benchmark (v5.9.0)", "نتيجة قياس السرعة (v5.9.0)"))
                     .setMessage(report)
                     .setPositiveButton(Strings.close(), null)
                     .show());

@@ -281,6 +281,10 @@ public final class NativeBridge {
     public static native String stepFluidRipples(float dt);
     public static native String setColorManagement(int mode);
 
+    // v5.8.0 & v5.9.0: Cinematic Post Presets & Studio Diagnostics
+    public static native String setCinematicPreset(int preset);
+    public static native String getStudioDiagnostics();
+
     public static native void undo();
     public static native void redo();
     public static native void onTrimMemory(int level);

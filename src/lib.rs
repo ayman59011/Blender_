@@ -1754,4 +1754,23 @@ mod tests {
             assert!(cm.contains("Color Management:"), "{cm}");
         }
     }
+
+    #[test]
+    fn test_v58_v59_cinematic_and_diagnostics() {
+        use crate::engine::Engine;
+
+        let mut eng = Engine::default();
+        // 1. v5.8 Cinematic Post presets
+        for p in 0..=3 {
+            let msg = eng.set_cinematic_preset(p).expect("cinematic");
+            assert!(msg.contains("Cinematic Look:"), "{msg}");
+        }
+        assert!(eng.env.pp.vignette_strength > 0.5); // Noir preset last
+
+        // 2. v5.9 Studio Diagnostics report
+        let rep = eng.studio_diagnostics_report();
+        assert!(rep.contains("v5.9.0 Diagnostics"), "{rep}");
+        assert!(rep.contains("Geometry:"), "{rep}");
+        assert!(rep.contains("SPIR-V:"), "{rep}");
+    }
 }
