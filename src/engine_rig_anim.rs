@@ -475,6 +475,106 @@ impl Engine {
         Ok(self.status_message.clone())
     }
 
+    /// v4.8.0: Saves the current animation tracks as a reusable NLA action clip.
+    pub fn save_nla_clip(&mut self, name: &str) -> Result<String, String> {
+        if self.rig.anim.tracks.is_empty() {
+            return Err("No keyframes to save as clip".to_string());
+        }
+        let cname = if !name.trim().is_empty() {
+            name.trim().to_string()
+        } else {
+            format!("Action {}", self.rig.nla_clips.len() + 1)
+        };
+        let clip = crate::rig_state::NlaClip {
+            name: cname.clone(),
+            start_frame: self.rig.anim.start as f32,
+            end_frame: self.rig.anim.end as f32,
+            tracks: self.rig.anim.tracks.clone(),
+        };
+        self.rig.nla_clips.push(clip);
+        let total = self.rig.nla_clips.len();
+        self.status_message = format!("NLA Clip saved: {cname} ({total})");
+        self.touch_rig();
+        Ok(self.status_message.clone())
+    }
+
+    /// v4.8.0: Chains a saved NLA clip onto the active timeline shifted by `offset_frames`.
+    pub fn apply_nla_clip(&mut self, index: i32, offset_frames: f32) -> Result<String, String> {
+        if self.rig.nla_clips.is_empty() {
+            return Err("No saved NLA clips".to_string());
+        }
+        let idx = (index.max(0) as usize).min(self.rig.nla_clips.len() - 1);
+        let clip = self.rig.nla_clips[idx].clone();
+        let mut added = 0usize;
+        for src_t in &clip.tracks {
+            let dst_t = if let Some(existing) = self
+                .rig
+                .anim
+                .tracks
+                .iter_mut()
+                .find(|t| t.obj == src_t.obj && t.chan == src_t.chan && t.bone == src_t.bone)
+            {
+                existing
+            } else {
+                self.rig.anim.tracks.push(crate::animation::Track {
+                    obj: src_t.obj,
+                    chan: src_t.chan,
+                    bone: src_t.bone,
+                    keys: Vec::new(),
+                });
+                self.rig.anim.tracks.last_mut().unwrap()
+            };
+            for k in &src_t.keys {
+                dst_t.set_key(k.frame + offset_frames, k.value, k.interp);
+                added += 1;
+            }
+        }
+        self.status_message = format!("NLA chained {}: +{added} keys @+{offset_frames:.0}f", clip.name);
+        self.touch_rig();
+        Ok(self.status_message.clone())
+    }
+
+    /// v4.8.0: Clears all saved NLA action clips.
+    pub fn clear_nla_clips(&mut self) -> Result<String, String> {
+        let n = self.rig.nla_clips.len();
+        self.rig.nla_clips.clear();
+        self.status_message = format!("Cleared {n} NLA clip(s)");
+        self.touch_rig();
+        Ok(self.status_message.clone())
+    }
+
+    /// v4.9.0: Bakes a smooth 360° Y-axis turntable rotation on the active object.
+    pub fn bake_turntable_keyframes(&mut self, frames: i32) -> Result<String, String> {
+        let id = self.scene.active_id.ok_or("Select an object for turntable")?;
+        let f_end = frames.clamp(12, 240);
+        self.rig.anim.start = 1;
+        self.rig.anim.end = f_end;
+        let rot_y_chan = crate::animation::CH_ROT + 1;
+        let tr = if let Some(t) = self
+            .rig
+            .anim
+            .tracks
+            .iter_mut()
+            .find(|t| t.obj == id && t.chan == rot_y_chan && t.bone == -1)
+        {
+            t
+        } else {
+            self.rig.anim.tracks.push(crate::animation::Track {
+                obj: id,
+                chan: rot_y_chan,
+                bone: -1,
+                keys: Vec::new(),
+            });
+            self.rig.anim.tracks.last_mut().unwrap()
+        };
+        tr.keys.clear();
+        tr.set_key(1.0, 0.0, crate::animation::Interp::Linear);
+        tr.set_key(f_end as f32, std::f32::consts::TAU, crate::animation::Interp::Linear);
+        self.status_message = format!("Turntable 360° baked (1..{f_end}f)");
+        self.touch_rig();
+        Ok(self.status_message.clone())
+    }
+
     pub fn solve_ik_to_cursor(&mut self, chain: i32) -> Result<String, String> {
         let id = self.active_armature_id().ok_or("Select an Armature first")?;
         let wa_inv = self.scene.world_matrix(id).inverse().unwrap_or(Mat4::IDENTITY);

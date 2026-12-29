@@ -35,6 +35,15 @@ pub struct ShapeKey {
     pub weight: f32,
 }
 
+/// v4.8.0: Reusable Non-Linear Animation (NLA) action clip.
+#[derive(Clone, Debug)]
+pub struct NlaClip {
+    pub name: String,
+    pub start_frame: f32,
+    pub end_frame: f32,
+    pub tracks: Vec<Track>,
+}
+
 pub struct RigState {
     pub armatures: BTreeMap<u32, ArmatureData>,
     /// Keyed by the skinned *mesh* object id.
@@ -42,6 +51,8 @@ pub struct RigState {
     pub cameras: BTreeMap<u32, CameraObj>,
     /// Keyed by mesh object id (index 0 = Basis).
     pub shape_keys: BTreeMap<u32, Vec<ShapeKey>>,
+    /// v4.8.0: Saved NLA action clips for chaining/reusing animation.
+    pub nla_clips: Vec<NlaClip>,
     pub anim: Animation,
     pub active_cam: Option<u32>,
     pub cam_view: bool,
@@ -62,6 +73,7 @@ impl Default for RigState {
             skins: BTreeMap::new(),
             cameras: BTreeMap::new(),
             shape_keys: BTreeMap::new(),
+            nla_clips: Vec::new(),
             anim: Animation::default(),
             active_cam: None,
             cam_view: false,

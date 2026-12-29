@@ -258,6 +258,12 @@ public final class NativeBridge {
     public static native String sculptRetopoSnap();
     public static native String addHumanoidArmature();
 
+    // v4.8.0 & v4.9.0: NLA Action Clips & Turntable 360° Showcase
+    public static native String saveNlaClip(String name);
+    public static native String applyNlaClip(int index, float offsetFrames);
+    public static native String clearNlaClips();
+    public static native String bakeTurntableKeyframes(int frames);
+
     public static native void undo();
     public static native void redo();
     public static native void onTrimMemory(int level);

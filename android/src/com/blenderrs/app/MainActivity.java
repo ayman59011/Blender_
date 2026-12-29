@@ -2115,6 +2115,22 @@ public class MainActivity extends Activity {
             }
         }, 0xFF31443A));
 
+        animCamSection.addView(smallLabel(Strings.t("NLA Clips (v4.8)", "مقاطع الحركة NLA (v4.8)")));
+        String[] nlaNames = {
+                Strings.t("Save Clip", "حفظ مقطع"),
+                Strings.t("+15f", "+15 إطار"),
+                Strings.t("+30f", "+30 إطار"),
+                Strings.t("Clear", "مسح")
+        };
+        animCamSection.addView(buttonGrid(nlaNames, 4, idx -> {
+            switch (idx) {
+                case 0: runResultAndSync(() -> NativeBridge.saveNlaClip("")); break;
+                case 1: runResultAndSync(() -> NativeBridge.applyNlaClip(0, 15.0f)); break;
+                case 2: runResultAndSync(() -> NativeBridge.applyNlaClip(0, 30.0f)); break;
+                default: runResultAndSync(NativeBridge::clearNlaClips); break;
+            }
+        }, 0xFF3E3148));
+
         wsAnimCam = animCamSection;
         content.addView(animCamSection);
 
@@ -2227,6 +2243,12 @@ public class MainActivity extends Activity {
         TextView bridgeBtn = fullWidthButton(Strings.sendBridgeBtn(), 0xFF2D4C5A, Color.WHITE);
         bridgeBtn.setOnClickListener(v -> showDesktopBridgeDialog());
         renderBridgeSection.addView(bridgeBtn);
+        TextView ttBtn = fullWidthButton(
+                Strings.t("Bake Turntable 360° (60f · v4.9)", "دوران عرض 360° (60 إطار · v4.9)"),
+                0xFF2D4C46, 0xFF9EFFCC);
+        ttBtn.setOnClickListener(v -> runResultAndSync(() -> NativeBridge.bakeTurntableKeyframes(60)));
+        renderBridgeSection.addView(ttBtn);
+
         wsRenderBridge = renderBridgeSection;
         content.addView(renderBridgeSection);
 
@@ -4892,7 +4914,7 @@ public class MainActivity extends Activity {
         card.addView(title);
 
         TextView sub = new TextView(this);
-        sub.setText(Strings.t("Pure Rust 3D Editor · v4.7.0", "محرر ثلاثي الأبعاد بـ Rust · v4.7.0"));
+        sub.setText(Strings.t("Pure Rust 3D Editor · v4.9.0", "محرر ثلاثي الأبعاد بـ Rust · v4.9.0"));
         sub.setTextColor(COL_MUTED);
         sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         sub.setPadding(0, dp(4), 0, dp(18));
@@ -5213,7 +5235,7 @@ public class MainActivity extends Activity {
         box.addView(themeRow);
 
         new AlertDialog.Builder(this)
-                .setTitle(Strings.t("Settings (v4.7.0)", "الإعدادات (v4.7.0)"))
+                .setTitle(Strings.t("Settings (v4.9.0)", "الإعدادات (v4.9.0)"))
                 .setView(box)
                 .setPositiveButton(Strings.t("AR / EN", "تبديل اللغة"), (d, w) -> {
                     Strings.toggle(this);
@@ -5239,7 +5261,7 @@ public class MainActivity extends Activity {
         glView.queueEvent(() -> {
             final String info = NativeBridge.probeVulkanCaps();
             runOnUiThread(() -> new AlertDialog.Builder(this)
-                    .setTitle(Strings.t("Vulkan & Compute Hardware (v4.7.0)", "عتاد Vulkan والحوسبة (v4.7.0)"))
+                    .setTitle(Strings.t("Vulkan & Compute Hardware (v4.9.0)", "عتاد Vulkan والحوسبة (v4.9.0)"))
                     .setMessage(info + "\n\n" + Strings.t(
                             "Viewport rasterization stays on OpenGL ES 3.0 for universal stability. All 3 embedded SPIR-V compute kernels (SculptSmooth, PhysicsBurst, RenderVertexAO) execute on Vulkan GPU compute when available, with automatic multi-core Rust CPU fallback.",
                             "يبقى تصيير المشهد على OpenGL ES 3.0 لأقصى استقرار. تعمل الآن جميع نوى SPIR-V الثلاث (التنعيم، الفيزياء، و AO) عبر Vulkan GPU Compute عند توفره، مع تراجع تلقائي لخيوط Rust على المعالج."))
@@ -5255,7 +5277,7 @@ public class MainActivity extends Activity {
         glView.queueEvent(() -> {
             final String report = NativeBridge.runComputeBenchmark();
             runOnUiThread(() -> new AlertDialog.Builder(this)
-                    .setTitle(Strings.t("Compute Benchmark (v4.7.0)", "نتيجة قياس السرعة (v4.7.0)"))
+                    .setTitle(Strings.t("Compute Benchmark (v4.9.0)", "نتيجة قياس السرعة (v4.9.0)"))
                     .setMessage(report)
                     .setPositiveButton(Strings.close(), null)
                     .show());

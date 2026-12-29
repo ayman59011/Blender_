@@ -1662,4 +1662,23 @@ mod tests {
         let arm_id = eng.scene.active_id.unwrap();
         assert_eq!(eng.rig.armatures.get(&arm_id).unwrap().bones.len(), 15);
     }
+
+    #[test]
+    fn test_v48_v49_nla_clips_and_turntable() {
+        use crate::engine::Engine;
+
+        let mut eng = Engine::default();
+        // 1. v4.9 Turntable 360° bakes start & end Y rotation keys
+        let tt = eng.bake_turntable_keyframes(60).expect("turntable");
+        assert!(tt.contains("Turntable 360"), "{tt}");
+        assert_eq!(eng.rig.anim.end, 60);
+
+        // 2. v4.8 NLA Clips save, chain (+15f), and clear
+        let sv = eng.save_nla_clip("Spin").expect("save clip");
+        assert!(sv.contains("Spin"), "{sv}");
+        let ch = eng.apply_nla_clip(0, 15.0).expect("chain clip");
+        assert!(ch.contains("NLA chained Spin"), "{ch}");
+        let clr = eng.clear_nla_clips().expect("clear clips");
+        assert!(clr.contains("Cleared 1"), "{clr}");
+    }
 }

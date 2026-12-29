@@ -161,7 +161,7 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_onSurfaceCreated(
         match Renderer::new() {
             Ok(r) => {
                 app.renderer = Some(r);
-                log_info("Rust Renderer v4.7.0 ready");
+                log_info("Rust Renderer v4.9.0 ready");
             }
             Err(e) => {
                 log_error(&format!("Renderer init error: {e}"));
@@ -2710,6 +2710,59 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_addHumanoidArmature(
 ) -> JString {
     let msg = with_app("ERR:Panic".to_string(), |app| {
         let r = app.engine.add_humanoid_armature();
+        result_to_msg(&mut app.engine, r)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_saveNlaClip(
+    env: JNIEnv,
+    _cls: JClass,
+    name: JString,
+) -> JString {
+    let n = unsafe { get_string(env, name) };
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let r = app.engine.save_nla_clip(&n);
+        result_to_msg(&mut app.engine, r)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_applyNlaClip(
+    env: JNIEnv,
+    _cls: JClass,
+    index: JInt,
+    offsetFrames: JFloat,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let r = app.engine.apply_nla_clip(index, offsetFrames);
+        result_to_msg(&mut app.engine, r)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_clearNlaClips(
+    env: JNIEnv,
+    _cls: JClass,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let r = app.engine.clear_nla_clips();
+        result_to_msg(&mut app.engine, r)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_bakeTurntableKeyframes(
+    env: JNIEnv,
+    _cls: JClass,
+    frames: JInt,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let r = app.engine.bake_turntable_keyframes(frames);
         result_to_msg(&mut app.engine, r)
     });
     unsafe { new_jstring(env, &msg) }
