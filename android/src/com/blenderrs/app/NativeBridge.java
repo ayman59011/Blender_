@@ -148,6 +148,44 @@ public final class NativeBridge {
     public static native String importGltfBundle(String mainName, byte[] mainBytes, byte[] packedExtras);
     public static native String inspectPrint3d(float scaleToMeters);
 
+    // Phase 12 (v1.3): Rigging, Skinning, Weight Paint, IK & Pose Library
+    public static native String addArmatureObject();
+    public static native String armatureAddBone();
+    public static native String armatureDeleteBone();
+    public static native String armatureSelectBone(int idx);
+    public static native String armatureSetPose(
+            float lx, float ly, float lz,
+            float rxDeg, float ryDeg, float rzDeg,
+            float sx, float sy, float sz
+    );
+    public static native String armatureSetXray(boolean on);
+    public static native String armatureResetPose();
+    public static native String parentAutoWeights();
+    public static native String weightPaintEnable(boolean on);
+    public static native void setWeightBrush(float radius, float strength, boolean subtract);
+    public static native boolean onWeightPaintTouch(int phase, float x, float y, float pressure);
+    public static native String weightNormalize();
+    public static native String solveIkToCursor(int chain);
+    public static native String poseSave(String name);
+    public static native String poseApply(int idx);
+    public static native String poseDelete(int idx);
+
+    // Phase 13 (v1.4): Camera Objects, Timeline, Keyframes & Graph Editor
+    public static native String addCameraObject();
+    public static native String updateActiveCamera(float focal, boolean dof, float focus, float fstop);
+    public static native String setCameraView(boolean on);
+    public static native String cycleCamera();
+    public static native void setSafeFrames(boolean on);
+    public static native void animSetFrame(float frame);
+    public static native float animTick(float dtMs);
+    public static native void animSetPlaying(boolean on);
+    public static native void animSetConfig(int fps, int start, int end, boolean looping, boolean autokey);
+    public static native String insertKeyframe(int kind);
+    public static native String deleteKeyframe();
+    public static native String animSetInterp(int interp);
+    public static native String animClearSelected();
+    public static native String getGraphJson();
+
     public static native void undo();
     public static native void redo();
     public static native void onTrimMemory(int level);

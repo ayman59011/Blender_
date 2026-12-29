@@ -35,6 +35,7 @@ public class BlenderGLSurfaceView extends GLSurfaceView {
     private boolean palmReject = true;
     private boolean stylusActiveInGesture = false;
     private boolean sculptStrokeActive = false;
+    private boolean weightPaintActive = false;
 
     private final Runnable longPressRunnable = () -> {
         if (!twoFingerActive && interactionMode != 2 && currentTool < SelectionOverlayView.TOOL_BOX) {
@@ -79,6 +80,10 @@ public class BlenderGLSurfaceView extends GLSurfaceView {
 
     public void setInteractionMode(int mode) {
         this.interactionMode = mode;
+    }
+
+    public void setWeightPaintActive(boolean active) {
+        this.weightPaintActive = active;
     }
 
     public void setPalmReject(boolean enabled) {
@@ -134,7 +139,8 @@ public class BlenderGLSurfaceView extends GLSurfaceView {
         final float pressure = isStylus ? Math.max(0.1f, Math.min(1.0f, event.getPressure(0))) : 0.85f;
         final float tilt = isStylus ? Math.max(0f, Math.min(1.5f, event.getAxisValue(MotionEvent.AXIS_TILT, 0))) : 0f;
 
-        if (interactionMode == 2 || interactionMode == 3 || interactionMode == 4) {
+        if (weightPaintActive || interactionMode == 2 || interactionMode == 3 || interactionMode == 4) {
+            final boolean isWp = weightPaintActive;
             final boolean isPaint = interactionMode == 3 || interactionMode == 4;
             switch (action) {
                 case MotionEvent.ACTION_DOWN:
@@ -143,7 +149,9 @@ public class BlenderGLSurfaceView extends GLSurfaceView {
                     downX = x;
                     downY = y;
                     queueRenderAction(() -> {
-                        boolean hit = isPaint
+                        boolean hit = isWp
+                                ? NativeBridge.onWeightPaintTouch(0, x, y, pressure)
+                                : isPaint
                                 ? NativeBridge.onPaintTouch(0, x, y, pressure)
                                 : NativeBridge.onSculptTouch(0, x, y, pressure, tilt, isEraser);
                         sculptStrokeActive = hit;
@@ -156,7 +164,9 @@ public class BlenderGLSurfaceView extends GLSurfaceView {
                     if (!twoFingerActive) {
                         queueRenderAction(() -> {
                             if (sculptStrokeActive) {
-                                if (isPaint) {
+                                if (isWp) {
+                                    NativeBridge.onWeightPaintTouch(1, x, y, pressure);
+                                } else if (isPaint) {
                                     NativeBridge.onPaintTouch(1, x, y, pressure);
                                 } else {
                                     NativeBridge.onSculptTouch(1, x, y, pressure, tilt, isEraser);
@@ -176,7 +186,9 @@ public class BlenderGLSurfaceView extends GLSurfaceView {
                         if (wasTwo) {
                             NativeBridge.onTouchTwoFingerEnd();
                         } else if (sculptStrokeActive) {
-                            if (isPaint) {
+                            if (isWp) {
+                                NativeBridge.onWeightPaintTouch(2, x, y, pressure);
+                            } else if (isPaint) {
                                 NativeBridge.onPaintTouch(2, x, y, pressure);
                             } else {
                                 NativeBridge.onSculptTouch(2, x, y, pressure, tilt, isEraser);

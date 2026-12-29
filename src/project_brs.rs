@@ -18,7 +18,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 const MAGIC: &[u8; 4] = b"BRS1";
-const FORMAT_VERSION: u16 = 5;
+const FORMAT_VERSION: u16 = 6;
 const FLAG_COMPRESSED: u16 = 1;
 const MAX_UNCOMPRESSED_BYTES: usize = 128 * 1024 * 1024;
 const MAX_LZ_DIST: usize = 32767;
@@ -497,6 +497,11 @@ pub fn save_project(engine: &Engine) -> Vec<u8> {
     w.f32(pp.color_balance[1]);
     w.f32(pp.color_balance[2]);
 
+    // 8. v6 Rigging (Armatures, Skins, Cameras) & Animation
+    let rig_bytes = engine.rig.to_bytes();
+    w.u32(rig_bytes.len() as u32);
+    w.buf.extend_from_slice(&rig_bytes);
+
     let raw = w.buf;
     let checksum = fnv1a_32(&raw);
     let compressed = lz_compress(&raw);
@@ -943,6 +948,15 @@ pub fn load_project(engine: &mut Engine, bytes: &[u8]) -> Result<String, String>
         crate::lights_env::EnvState::default()
     };
 
+    // 8. v6 Rigging & Animation
+    let loaded_rig = if version >= 6 {
+        let len = r.u32()? as usize;
+        let bytes = r.take(len)?;
+        crate::rig_state::RigState::from_bytes(bytes)?
+    } else {
+        crate::rig_state::RigState::default()
+    };
+
     // Commit loaded state atomically
     engine.scene.objects = objects;
     engine.scene.collections = collections;
@@ -969,6 +983,9 @@ pub fn load_project(engine: &mut Engine, bytes: &[u8]) -> Result<String, String>
     engine.snap = snap;
     engine.cursor_pos = cursor_pos;
     engine.env = loaded_env;
+    engine.rig = loaded_rig;
+    engine.rig_gc();
+    engine.apply_animation();
     if let Some(sel) = engine.scene.selected() {
         engine.shader_graph = crate::pbr::ShaderGraph::from_preset(sel.shader_preset);
     }

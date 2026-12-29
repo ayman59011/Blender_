@@ -1,3 +1,5 @@
+pub mod animation;
+pub mod armature;
 pub mod asset_io;
 pub mod bmesh;
 pub mod boolean_csg;
@@ -9,6 +11,7 @@ pub mod engine;
 pub mod engine_edit;
 pub mod engine_mod_sculpt;
 pub mod engine_pbr_lights;
+pub mod engine_rig_anim;
 pub mod engine_uv_paint;
 pub mod format_gltf;
 pub mod format_obj;
@@ -20,6 +23,7 @@ pub mod modifiers;
 pub mod paint;
 pub mod pbr;
 pub mod project_brs;
+pub mod rig_state;
 pub mod scene;
 pub mod sculpt;
 pub mod uv;
@@ -1086,5 +1090,126 @@ mod tests {
         assert!((rep.volume_cm3 - 1.8f32.powi(3) * 1_000_000.0).abs() < 5000.0);
         assert!(rep.min_thickness_mm > 1000.0);
         assert!(rep.to_json().contains("volumeCm3"));
+    }
+
+    #[test]
+    fn test_armature_skinning_ik_poses_and_heat() {
+        use crate::armature::{auto_weights, heat_color, skin_point, ArmatureData};
+        use crate::engine::Engine;
+        use crate::math::Vec3;
+
+        let mut arm = ArmatureData::starter();
+        assert_eq!(arm.bones.len(), 3);
+        let id_mat = arm.skin_matrices();
+        // Rest pose skin matrices must be near identity
+        for m in &id_mat {
+            let p = m.transform_point(Vec3::new(0.2, 1.1, -0.3));
+            assert!((p - Vec3::new(0.2, 1.1, -0.3)).length() < 1e-4);
+        }
+
+        // Auto weights sum to 1 and heat colours match blue->red endpoints
+        let verts = vec![
+            Vec3::new(0.0, 0.2, 0.0),
+            Vec3::new(0.0, 1.2, 0.0),
+            Vec3::new(0.0, 2.1, 0.0),
+        ];
+        let mut skin = auto_weights(&verts, &arm, 99);
+        for w in &skin.w {
+            let s: f32 = w.iter().sum();
+            assert!((s - 1.0).abs() < 1e-4, "weights should sum to 1, got {s}");
+        }
+        skin.add_weight(0, 0, 0.5);
+        skin.normalize();
+        assert_eq!(heat_color(0.0), [0.0, 0.0, 1.0]);
+        assert_eq!(heat_color(1.0), [1.0, 0.0, 0.0]);
+
+        // Posing root bone deforms a skinned point
+        arm.bones[0].pose_rot.z = std::f32::consts::FRAC_PI_2;
+        let mats = arm.skin_matrices();
+        let moved = skin_point(Vec3::new(0.0, 1.5, 0.0), [0, 0, 0, 0], [1.0, 0.0, 0.0, 0.0], &mats);
+        assert!(moved.x.abs() > 1.0, "expected deformation, got {:?}", moved);
+
+        // Pose save/reset/apply
+        let pi = arm.save_pose("Bent");
+        arm.reset_pose();
+        assert!(arm.is_rest_pose());
+        arm.apply_pose(pi).unwrap();
+        assert!(!arm.is_rest_pose());
+
+        // FABRIK 2-bone IK reaches a reachable target
+        arm.reset_pose();
+        let target = Vec3::new(0.9, 1.4, 0.0);
+        let err = arm.solve_ik(2, 2, target).expect("ik solve");
+        assert!(err < 0.05, "IK residual too high: {err}");
+
+        // Engine parenting workflow with automatic weights
+        let mut eng = Engine::default();
+        let cube_id = eng.scene.objects[0].id;
+        let arm_id = {
+            eng.add_armature_object().unwrap();
+            eng.scene.active_id.unwrap()
+        };
+        eng.scene.selected_ids = vec![cube_id, arm_id];
+        eng.scene.active_id = Some(arm_id);
+        let msg = eng.parent_auto_weights().expect("auto weights");
+        assert!(msg.contains("Automatic Weights"));
+        assert!(eng.rig.skins.contains_key(&cube_id));
+        assert!(eng.skin_matrices_for(cube_id).is_some());
+        assert!(eng.armature_add_bone().is_ok());
+    }
+
+    #[test]
+    fn test_animation_cameras_and_brs_v6_roundtrip() {
+        use crate::animation::Interp;
+        use crate::engine::Engine;
+        use crate::math::Vec3;
+        use crate::project_brs;
+
+        let mut eng = Engine::default();
+        let cube_id = eng.scene.objects[0].id;
+
+        // Keyframes on frame 1 and frame 11
+        eng.anim_set_config(24, 1, 60, true, false);
+        eng.anim_set_frame(1.0);
+        eng.scene.find_mut(cube_id).unwrap().transform.position = Vec3::new(0.0, 0.0, 0.0);
+        eng.insert_keyframe(0).expect("key loc 1");
+        eng.anim_set_interp(Interp::Linear as i32).unwrap();
+
+        eng.anim_set_frame(11.0);
+        eng.scene.find_mut(cube_id).unwrap().transform.position = Vec3::new(10.0, 0.0, 0.0);
+        eng.insert_keyframe(0).expect("key loc 11");
+
+        // Midpoint evaluation
+        eng.anim_set_frame(6.0);
+        let x6 = eng.scene.find(cube_id).unwrap().transform.position.x;
+        assert!((x6 - 5.0).abs() < 0.05, "expected x=5 at frame 6, got {x6}");
+
+        // Playback advance
+        eng.anim_set_playing(true);
+        let nf = eng.anim_tick(250.0);
+        assert!(nf > 6.0);
+
+        // Camera object + graph JSON
+        eng.add_camera_object().expect("add cam");
+        let cam_id = eng.scene.active_id.unwrap();
+        eng.update_active_camera(35.0, true, 5.0, 2.0).unwrap();
+        eng.set_camera_view(true).unwrap();
+        eng.scene.select_only(cube_id);
+        assert!(eng.graph_json().contains("\"curve\""));
+        assert!(eng.state_json(60.0).contains("\"rig\""));
+
+        // Save/load .brs v6 round-trip
+        eng.add_armature_object().expect("add arm");
+        let arm_id = eng.scene.active_id.unwrap();
+        eng.pose_save("Hero").unwrap();
+        let bytes = project_brs::save_project(&eng);
+        let mut eng2 = Engine::default();
+        project_brs::load_project(&mut eng2, &bytes).expect("load v6");
+        assert!(eng2.rig.armatures.contains_key(&arm_id));
+        assert_eq!(eng2.rig.armatures[&arm_id].poses.len(), 1);
+        assert!(eng2.rig.cameras.contains_key(&cam_id));
+        assert!((eng2.rig.cameras[&cam_id].focal_mm - 35.0).abs() < 1e-3);
+        assert!(!eng2.rig.anim.tracks.is_empty());
+        assert_eq!(eng2.rig.anim.end, 60);
     }
 }

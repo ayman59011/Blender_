@@ -182,6 +182,9 @@ pub struct Engine {
     pub env: EnvState,
     pub(crate) tex_rev_counter: u64,
 
+    // Rigging, Skinning, Cameras & Animation state (Phase 12 v1.3 & Phase 13 v1.4)
+    pub rig: crate::rig_state::RigState,
+
     clipboard: Vec<ClipboardItem>,
     pub(crate) drag_mode: DragMode,
     pub(crate) down_pos: Vec2,
@@ -244,6 +247,7 @@ impl Default for Engine {
             shader_graph: ShaderGraph::from_preset(0),
             env: EnvState::default(),
             tex_rev_counter: 1,
+            rig: crate::rig_state::RigState::default(),
             clipboard: Vec::new(),
             drag_mode: DragMode::None,
             down_pos: Vec2::ZERO,
@@ -780,6 +784,7 @@ impl Engine {
                 }
             }
         } else if was_transform {
+            self.autokey_commit();
             self.mark_dirty();
         }
         self.drag_mode = DragMode::None;
@@ -1905,6 +1910,7 @@ impl Engine {
             pp.vignette_strength, pp.fxaa_enabled,
             pp.color_balance[0], pp.color_balance[1], pp.color_balance[2]
         );
+        let rig_json = self.rig_state_json();
 
         format!(
             concat!(
@@ -1917,7 +1923,7 @@ impl Engine {
                 "\"propEnabled\":{},\"propRadius\":{:.2},\"propFalloff\":{},",
                 "\"hasCurve\":{},\"curveType\":{},\"curveBevel\":{:.3},\"curveRes\":{},\"curveClosed\":{},",
                 "\"modifiers\":{},\"sculpt\":{},\"uv\":{},\"paint\":{},",
-                "\"pbr\":{},\"lightObj\":{},\"env\":{},\"pp\":{},",
+                "\"pbr\":{},\"lightObj\":{},\"env\":{},\"pp\":{},\"rig\":{},",
                 "\"shading\":{},\"tool\":{},\"axis\":{},\"ortho\":{},\"grid\":{},",
                 "\"upAxis\":{},\"space\":{},\"multiSelect\":{},",
                 "\"snapEnabled\":{},\"snapMove\":{:.2},\"snapRot\":{:.1},\"snapScale\":{:.2},",
@@ -1973,6 +1979,7 @@ impl Engine {
             light_obj_json,
             env_json,
             pp_json,
+            rig_json,
             self.shading as i32,
             self.tool as i32,
             self.axis as i32,

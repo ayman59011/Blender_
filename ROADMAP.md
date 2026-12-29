@@ -203,24 +203,24 @@
 
 ---
 
-### المرحلة 12 (`v1.3`) — العظام والربط والتحريك الهيكلي (`Rigging & Skinning`)
+### المرحلة 12 (`v1.3`) — العظام والربط والتحريك الهيكلي (`Rigging & Skinning`) ✅ (الأساس مكتمل ضمن `v1.4.0`)
 *الهدف: تحريك الشخصيات والآليات داخل الهاتف.*
-- كائن **`Armature`** وهيكلة العظام (`Bone Head/Tail/Roll/Parent`) مع **X-Ray Bone Display**.
-- `Automatic Weights` (وزن تلقائي مبسط بالمسافة/`Heat`-lite) + **`Weight Paint`** باللمس والألوان الحرارية.
-- ربط `Skinning` داخل الـ Vertex Shader (`GPU LBS` — Linear Blend Skinning) لأداء عالٍ!
-- **`Inverse Kinematics (IK)`** خفيف (2-Bone IK / FABRIK) للأذرع والأرجل.
-- استيراد وتصدير **`glTF Skins`** لعرض وتحريك شخصيات مصدّرة من Blender.
-- مكتبة وضعيات (`Pose Library`) لحفظ واسترجاع أوضاع الشخصية (`Rest Pose` / `Pose Mode`).
+- [x] كائن **`Armature`** وهيكلة العظام (`Bone Head/Tail/Roll/Parent`) مع **X-Ray Bone Display** (مجسمات عظام ثمانية الأوجه `Octahedral`).
+- [x] `Automatic Weights` (وزن تلقائي بالمسافة/`Heat`-lite، أعلى 4 أوزان لكل رأس) + **`Weight Paint`** باللمس والألوان الحرارية (`Blue→Cyan→Green→Yellow→Red`) مع الطرح والتطبيع.
+- [x] ربط `Skinning` داخل الـ Vertex Shader (`GPU LBS` — Linear Blend Skinning، حتى 48 عظمة على GPU!).
+- [x] **`Inverse Kinematics (IK)`** خفيف (`FABRIK` بسلسلة حتى 4 عظام نحو `3D Cursor`).
+- [ ] استيراد وتصدير **`glTF Skins`** لعرض وتحريك شخصيات مصدّرة من Blender (مخطط لتحديث لاحق).
+- [x] مكتبة وضعيات (`Pose Library`) لحفظ واسترجاع أوضاع الشخصية (`Rest Pose` / `Pose Rotation` / حذف وتطبيق).
 
 ---
 
-### المرحلة 13 (`v1.4`) — الخط الزمني والرسوم المتحركة والكاميرات (`Animation`)
+### المرحلة 13 (`v1.4`) — الخط الزمني والرسوم المتحركة والكاميرات (`Animation`) ✅ (الأساس مكتمل ضمن `v1.4.0`)
 *الهدف: إنتاج مشاهد متحركة ومقاطع فيديو قصيرة.*
-- **كائن كاميرا فعلي (`Camera Object`)** مع `Focal Length`, `DOF` مبسط, `Rule of Thirds / Safe Frames`، ومعاينة متعددة الكاميرات.
-- **Timeline تفاعلي** في أسفل الشاشة: `Play/Pause`, `Loop`, `FPS` (`24/30/60`), `Frame Scrubbing`, و`Auto-Key`.
-- **`Keyframes`** للموقع/الدوران/الحجم/لون الخامة/شدة الإضاءة/العظام.
-- **محرّر منحنيات (`Graph Editor`)** مع أنواع استيفاء (`Constant`, `Linear`, `Bezier`, `Ease`).
-- **تصدير الحركة:** **تسجيل فيديو `MP4`** (عبر `MediaCodec` المدمج في Android — بدون FFmpeg ضخم!), **تسلسل صور `PNG`**, أو **`.glb` متحرك**.
+- [x] **كائن كاميرا فعلي (`Camera Object`)** مع `Focal Length`, إعدادات `DOF` محفوظة في `.brs` v6، معاينة `Cam View`، مجسم إحباط الكاميرا (`Frustum Gizmo`)، وتبديل متعدد الكاميرات.
+- [x] **Timeline تفاعلي** في أسفل الشاشة: `Play/Pause`, `Loop`, `FPS` (`24/30/60`), `Frame Scrubbing`, و`Auto-Key`.
+- [x] **`Keyframes`** للموقع/الدوران/الحجم/لون الخامة/شدة الإضاءة/العظام/البعد البؤري للكاميرا.
+- [x] **محرّر منحنيات (`Graph Editor`)** تفاعلي مع أنواع استيفاء (`Constant`, `Linear`, `Bezier`, `Ease`).
+- [ ] **تصدير الحركة:** **تسجيل فيديو `MP4`** (`MediaCodec`) أو **تسلسل صور `PNG`** أو **`.glb` متحرك** (مخطط لتحديث لاحق).
 
 ---
 

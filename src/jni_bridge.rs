@@ -161,7 +161,7 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_onSurfaceCreated(
         match Renderer::new() {
             Ok(r) => {
                 app.renderer = Some(r);
-                log_info("Rust Renderer v1.2.0 ready");
+                log_info("Rust Renderer v1.4.0 ready");
             }
             Err(e) => {
                 log_error(&format!("Renderer init error: {e}"));
@@ -1731,3 +1731,389 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_inspectPrint3d(
     });
     unsafe { new_jstring(env, &json) }
 }
+
+// =========================================================================
+// Phase 12 (v1.3): Rigging, Skinning, Weight Paint, IK & Pose Library
+// Phase 13 (v1.4): Camera Objects, Timeline, Keyframes & Graph Editor
+// =========================================================================
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_addArmatureObject(
+    env: JNIEnv,
+    _cls: JClass,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let r = app.engine.add_armature_object();
+        result_to_msg(&mut app.engine, r)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_armatureAddBone(
+    env: JNIEnv,
+    _cls: JClass,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let r = app.engine.armature_add_bone();
+        result_to_msg(&mut app.engine, r)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_armatureDeleteBone(
+    env: JNIEnv,
+    _cls: JClass,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let r = app.engine.armature_delete_bone();
+        result_to_msg(&mut app.engine, r)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_armatureSelectBone(
+    env: JNIEnv,
+    _cls: JClass,
+    idx: JInt,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let r = app.engine.armature_select_bone(idx);
+        result_to_msg(&mut app.engine, r)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_armatureSetPose(
+    env: JNIEnv,
+    _cls: JClass,
+    lx: JFloat,
+    ly: JFloat,
+    lz: JFloat,
+    rxDeg: JFloat,
+    ryDeg: JFloat,
+    rzDeg: JFloat,
+    sx: JFloat,
+    sy: JFloat,
+    sz: JFloat,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let r = app.engine.armature_set_pose([lx, ly, lz, rxDeg, ryDeg, rzDeg, sx, sy, sz]);
+        result_to_msg(&mut app.engine, r)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_armatureSetXray(
+    env: JNIEnv,
+    _cls: JClass,
+    on: JBoolean,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let r = app.engine.armature_set_xray(on != 0);
+        result_to_msg(&mut app.engine, r)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_armatureResetPose(
+    env: JNIEnv,
+    _cls: JClass,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let r = app.engine.armature_reset_pose();
+        result_to_msg(&mut app.engine, r)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_parentAutoWeights(
+    env: JNIEnv,
+    _cls: JClass,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let r = app.engine.parent_auto_weights();
+        result_to_msg(&mut app.engine, r)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_weightPaintEnable(
+    env: JNIEnv,
+    _cls: JClass,
+    on: JBoolean,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let r = app.engine.weight_paint_enable(on != 0);
+        result_to_msg(&mut app.engine, r)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_setWeightBrush(
+    _env: JNIEnv,
+    _cls: JClass,
+    radius: JFloat,
+    strength: JFloat,
+    subtract: JBoolean,
+) {
+    with_app((), |app| {
+        app.engine.set_weight_brush(radius, strength, subtract != 0);
+    });
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_onWeightPaintTouch(
+    _env: JNIEnv,
+    _cls: JClass,
+    phase: JInt,
+    x: JFloat,
+    y: JFloat,
+    pressure: JFloat,
+) -> JBoolean {
+    let hit = with_app(false, |app| app.engine.weight_paint_touch(phase, x, y, pressure));
+    u8::from(hit)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_weightNormalize(
+    env: JNIEnv,
+    _cls: JClass,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let r = app.engine.weight_normalize();
+        result_to_msg(&mut app.engine, r)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_solveIkToCursor(
+    env: JNIEnv,
+    _cls: JClass,
+    chain: JInt,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let r = app.engine.solve_ik_to_cursor(chain);
+        result_to_msg(&mut app.engine, r)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_poseSave(
+    env: JNIEnv,
+    _cls: JClass,
+    name: JString,
+) -> JString {
+    let n = unsafe { get_string(env, name) };
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let r = app.engine.pose_save(&n);
+        result_to_msg(&mut app.engine, r)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_poseApply(
+    env: JNIEnv,
+    _cls: JClass,
+    idx: JInt,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let r = app.engine.pose_apply(idx);
+        result_to_msg(&mut app.engine, r)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_poseDelete(
+    env: JNIEnv,
+    _cls: JClass,
+    idx: JInt,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let r = app.engine.pose_delete(idx);
+        result_to_msg(&mut app.engine, r)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_addCameraObject(
+    env: JNIEnv,
+    _cls: JClass,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let r = app.engine.add_camera_object();
+        result_to_msg(&mut app.engine, r)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_updateActiveCamera(
+    env: JNIEnv,
+    _cls: JClass,
+    focal: JFloat,
+    dof: JBoolean,
+    focus: JFloat,
+    fstop: JFloat,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let r = app.engine.update_active_camera(focal, dof != 0, focus, fstop);
+        result_to_msg(&mut app.engine, r)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_setCameraView(
+    env: JNIEnv,
+    _cls: JClass,
+    on: JBoolean,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let r = app.engine.set_camera_view(on != 0);
+        result_to_msg(&mut app.engine, r)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_cycleCamera(
+    env: JNIEnv,
+    _cls: JClass,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let r = app.engine.cycle_camera();
+        result_to_msg(&mut app.engine, r)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_setSafeFrames(
+    _env: JNIEnv,
+    _cls: JClass,
+    on: JBoolean,
+) {
+    with_app((), |app| {
+        app.engine.set_safe_frames(on != 0);
+    });
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_animSetFrame(
+    _env: JNIEnv,
+    _cls: JClass,
+    frame: JFloat,
+) {
+    with_app((), |app| {
+        app.engine.anim_set_frame(frame);
+    });
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_animTick(
+    _env: JNIEnv,
+    _cls: JClass,
+    dtMs: JFloat,
+) -> JFloat {
+    with_app(-1.0, |app| app.engine.anim_tick(dtMs))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_animSetPlaying(
+    _env: JNIEnv,
+    _cls: JClass,
+    on: JBoolean,
+) {
+    with_app((), |app| {
+        app.engine.anim_set_playing(on != 0);
+    });
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_animSetConfig(
+    _env: JNIEnv,
+    _cls: JClass,
+    fps: JInt,
+    start: JInt,
+    end: JInt,
+    looping: JBoolean,
+    autokey: JBoolean,
+) {
+    with_app((), |app| {
+        app.engine.anim_set_config(fps, start, end, looping != 0, autokey != 0);
+    });
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_insertKeyframe(
+    env: JNIEnv,
+    _cls: JClass,
+    kind: JInt,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let r = app.engine.insert_keyframe(kind);
+        result_to_msg(&mut app.engine, r)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_deleteKeyframe(
+    env: JNIEnv,
+    _cls: JClass,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let r = app.engine.delete_keyframe();
+        result_to_msg(&mut app.engine, r)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_animSetInterp(
+    env: JNIEnv,
+    _cls: JClass,
+    interp: JInt,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let r = app.engine.anim_set_interp(interp);
+        result_to_msg(&mut app.engine, r)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_animClearSelected(
+    env: JNIEnv,
+    _cls: JClass,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let r = app.engine.anim_clear_selected();
+        result_to_msg(&mut app.engine, r)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_getGraphJson(
+    env: JNIEnv,
+    _cls: JClass,
+) -> JString {
+    let json = with_app("{\"tracks\":[]}".to_string(), |app| app.engine.graph_json());
+    unsafe { new_jstring(env, &json) }
+}
+

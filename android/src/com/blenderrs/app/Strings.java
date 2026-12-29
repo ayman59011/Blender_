@@ -359,4 +359,36 @@ public final class Strings {
     public static String applyMods() { return t("Apply Modifiers", "تطبيق المعدلات"); }
     public static String zUpAxis() { return t("Z-Up Axis", "محور Z للأعلى"); }
     public static String exportSave() { return t("Save File", "حفظ ملف"); }
+
+    // --- Phase 12 (v1.3) Rigging & Skinning ---
+    public static String secRig() { return t("RIGGING & SKINNING", "العظام والربط الهيكلي"); }
+    public static String addArmature() { return t("+ Armature", "+ هيكل عظمي"); }
+    public static String addBone() { return t("+ Bone", "+ عظمة"); }
+    public static String delBone() { return t("- Bone", "- عظمة"); }
+    public static String autoWeights() { return t("Auto Weights", "أوزان تلقائية"); }
+    public static String weightPaint() { return t("Weight Paint", "رسم الأوزان"); }
+    public static String wpSub() { return t("Subtract", "طرح"); }
+    public static String normWeights() { return t("Normalize", "تطبيع"); }
+    public static String xrayBones() { return t("X-Ray Bones", "أشعة سينية للعظام"); }
+    public static String restPose() { return t("Rest Pose", "وضع الراحة"); }
+    public static String solveIk() { return t("IK → Cursor", "IK إلى المؤشر"); }
+    public static String savePose() { return t("Save Pose", "حفظ الوضعية"); }
+
+    // --- Phase 13 (v1.4) Animation & Cameras ---
+    public static String secAnimCam() { return t("CAMERA & ANIMATION", "الكاميرا والرسوم المتحركة"); }
+    public static String addCamera() { return t("+ Camera", "+ كاميرا"); }
+    public static String camView() { return t("Cam View", "منظور الكاميرا"); }
+    public static String nextCam() { return t("Next Cam", "الكاميرا التالية"); }
+    public static String safeFrames() { return t("Safe Frames", "إطارات الأمان"); }
+    public static String keyLocRot() { return t("Key LRS", "مفتاح LRS"); }
+    public static String keyBone() { return t("Key Bone", "مفتاح عظمة"); }
+    public static String delKey() { return t("Del Key", "حذف مفتاح"); }
+    public static String graphBtn() { return t("CRV", "منحنى"); }
+    public static String autoKey() { return t("Auto", "تلقائي"); }
+    public static String loopLbl() { return t("Loop", "تكرار"); }
+    public static String[] interpNames() {
+        return arabic
+                ? new String[]{"ثابت", "خطي", "بيزير", "ناعم"}
+                : new String[]{"Const", "Lin", "Bez", "Ease"};
+    }
 }

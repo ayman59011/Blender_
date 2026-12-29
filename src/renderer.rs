@@ -79,6 +79,8 @@ struct MeshProgram {
     u_light_pos_type: GLint,
     u_light_dir_ang: GLint,
     u_light_col_int: GLint,
+    u_skinned: GLint,
+    u_bones: GLint,
 }
 
 impl MeshProgram {
@@ -123,6 +125,8 @@ impl MeshProgram {
             u_light_pos_type: uniform_loc(id, "uLightPosType"),
             u_light_dir_ang: uniform_loc(id, "uLightDirAng"),
             u_light_col_int: uniform_loc(id, "uLightColInt"),
+            u_skinned: uniform_loc(id, "uSkinned"),
+            u_bones: uniform_loc(id, "uBones"),
         }
     }
 }
@@ -253,6 +257,8 @@ pub struct Renderer {
     pbr_textures: HashMap<u32, (u64, GLuint)>,
     norm_textures: HashMap<u32, (u64, GLuint)>,
     vcol_vbos: HashMap<u32, (u64, GLuint)>,
+    skin_vbos: HashMap<u32, (u64, GLuint, GLuint)>,
+    weight_vbos: HashMap<u32, (u64, GLuint)>,
 
     /// Keyed by `Arc::as_ptr(&obj.mesh) as usize` so instanced objects share one GPU VBO/VAO!
     gpu_meshes: HashMap<usize, GpuMesh>,
@@ -513,11 +519,15 @@ layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec3 aNormal;
 layout(location = 2) in vec2 aUv;
 layout(location = 4) in vec3 aVColor;
+layout(location = 5) in vec4 aBoneIdx;
+layout(location = 6) in vec4 aBoneW;
 
 uniform mat4 uMvp;
 uniform mat4 uModel;
 uniform mat3 uNormalMat;
 uniform mat4 uLightSpace;
+uniform int uSkinned;
+uniform mat4 uBones[48];
 
 out vec3 vWorldPos;
 out vec3 vNormal;
@@ -526,13 +536,30 @@ out vec3 vColor;
 out vec4 vShadowCoord;
 
 void main() {
-    vec4 wp = uModel * vec4(aPos, 1.0);
+    vec3 pos = aPos;
+    vec3 nrm = aNormal;
+    if (uSkinned != 0) {
+        float wsum = aBoneW.x + aBoneW.y + aBoneW.z + aBoneW.w;
+        mat4 skinM = mat4(1.0);
+        if (wsum > 0.0001) {
+            skinM = uBones[int(aBoneIdx.x + 0.5)] * aBoneW.x
+                  + uBones[int(aBoneIdx.y + 0.5)] * aBoneW.y
+                  + uBones[int(aBoneIdx.z + 0.5)] * aBoneW.z
+                  + uBones[int(aBoneIdx.w + 0.5)] * aBoneW.w;
+            if (wsum < 0.999) {
+                skinM += mat4(1.0) * (1.0 - wsum);
+            }
+        }
+        pos = (skinM * vec4(aPos, 1.0)).xyz;
+        nrm = mat3(skinM) * aNormal;
+    }
+    vec4 wp = uModel * vec4(pos, 1.0);
     vWorldPos = wp.xyz;
-    vNormal = normalize(uNormalMat * aNormal);
+    vNormal = normalize(uNormalMat * nrm);
     vUv = aUv;
     vColor = aVColor;
     vShadowCoord = uLightSpace * wp;
-    gl_Position = uMvp * vec4(aPos, 1.0);
+    gl_Position = uMvp * vec4(pos, 1.0);
 }
 "#;
 
@@ -1479,6 +1506,8 @@ impl Renderer {
             pbr_textures: HashMap::new(),
             norm_textures: HashMap::new(),
             vcol_vbos: HashMap::new(),
+            skin_vbos: HashMap::new(),
+            weight_vbos: HashMap::new(),
             gpu_meshes: HashMap::new(),
         })
     }
@@ -1788,6 +1817,25 @@ impl Renderer {
                 false
             }
         });
+        self.skin_vbos.retain(|id, &mut (_, b_idx, b_w)| {
+            if alive_ids.contains(id) && engine.rig.skins.contains_key(id) {
+                true
+            } else {
+                unsafe {
+                    glDeleteBuffers(1, &b_idx);
+                    glDeleteBuffers(1, &b_w);
+                }
+                false
+            }
+        });
+        self.weight_vbos.retain(|id, &mut (_, vbo)| {
+            if alive_ids.contains(id) && engine.rig.wp_active && engine.rig.skins.contains_key(id) {
+                true
+            } else {
+                unsafe { glDeleteBuffers(1, &vbo) };
+                false
+            }
+        });
         if let Some(ref hdr) = engine.env.hdr_env {
             if self.hdr_rev != hdr.revision {
                 self.hdr_tex = Self::upload_mip_texture(self.hdr_tex, hdr.width, hdr.height, &hdr.env_rgba, true);
@@ -1861,6 +1909,71 @@ impl Renderer {
                         );
                     }
                     self.vcol_vbos.insert(obj.id, (obj.mesh.revision, vbo));
+                }
+            }
+            if let Some(skin) = engine.rig.skins.get(&obj.id) {
+                if skin.idx.len() == obj.mesh.vertices.len() && !skin.idx.is_empty() {
+                    let need_sk = self
+                        .skin_vbos
+                        .get(&obj.id)
+                        .is_none_or(|&(rev, _, _)| rev != skin.revision);
+                    if need_sk {
+                        let (b_idx, b_w) = self.skin_vbos.get(&obj.id).map(|&(_, a, b)| (a, b)).unwrap_or_else(|| {
+                            let (mut a, mut b) = (0, 0);
+                            unsafe {
+                                glGenBuffers(1, &mut a);
+                                glGenBuffers(1, &mut b);
+                            }
+                            (a, b)
+                        });
+                        let idx_f: Vec<[f32; 4]> = skin
+                            .idx
+                            .iter()
+                            .map(|ix| [ix[0] as f32, ix[1] as f32, ix[2] as f32, ix[3] as f32])
+                            .collect();
+                        unsafe {
+                            glBindBuffer(GL_ARRAY_BUFFER, b_idx);
+                            glBufferData(
+                                GL_ARRAY_BUFFER,
+                                (idx_f.len() * size_of::<[f32; 4]>()) as GLsizeiptr,
+                                idx_f.as_ptr() as *const c_void,
+                                GL_DYNAMIC_DRAW,
+                            );
+                            glBindBuffer(GL_ARRAY_BUFFER, b_w);
+                            glBufferData(
+                                GL_ARRAY_BUFFER,
+                                (skin.w.len() * size_of::<[f32; 4]>()) as GLsizeiptr,
+                                skin.w.as_ptr() as *const c_void,
+                                GL_DYNAMIC_DRAW,
+                            );
+                        }
+                        self.skin_vbos.insert(obj.id, (skin.revision, b_idx, b_w));
+                    }
+                }
+            }
+            if let Some((hrev, heat)) = engine.weight_heat_for(obj.id) {
+                if heat.len() == obj.mesh.vertices.len() && !heat.is_empty() {
+                    let need_h = self
+                        .weight_vbos
+                        .get(&obj.id)
+                        .is_none_or(|&(rev, _)| rev != hrev);
+                    if need_h {
+                        let vbo = self.weight_vbos.get(&obj.id).map(|&(_, b)| b).unwrap_or_else(|| {
+                            let mut b = 0;
+                            unsafe { glGenBuffers(1, &mut b) };
+                            b
+                        });
+                        unsafe {
+                            glBindBuffer(GL_ARRAY_BUFFER, vbo);
+                            glBufferData(
+                                GL_ARRAY_BUFFER,
+                                (heat.len() * size_of::<[f32; 3]>()) as GLsizeiptr,
+                                heat.as_ptr() as *const c_void,
+                                GL_DYNAMIC_DRAW,
+                            );
+                        }
+                        self.weight_vbos.insert(obj.id, (hrev, vbo));
+                    }
                 }
             }
         }
@@ -2313,8 +2426,44 @@ impl Renderer {
                         glUniform1i(prog.u_use_norm_tex, 0);
                     }
 
+                    // GPU Linear Blend Skinning (Phase 12)
+                    let mut skinned_on = false;
+                    if let (Some(&(_, b_idx, b_w)), Some(bmats)) =
+                        (self.skin_vbos.get(&obj.id), engine.skin_matrices_for(obj.id))
+                    {
+                        if !bmats.is_empty() && prog.u_skinned >= 0 && prog.u_bones >= 0 {
+                            let mut flat = [0.0f32; 48 * 16];
+                            let n = bmats.len().min(48);
+                            for i in 0..n {
+                                flat[i * 16..(i + 1) * 16].copy_from_slice(&bmats[i].m);
+                            }
+                            glUniform1i(prog.u_skinned, 1);
+                            glUniformMatrix4fv(prog.u_bones, n as GLsizei, GL_FALSE, flat.as_ptr());
+                            glBindVertexArray(gpu.vao);
+                            glBindBuffer(GL_ARRAY_BUFFER, b_idx);
+                            glEnableVertexAttribArray(5);
+                            glVertexAttribPointer(5, 4, GL_FLOAT, GL_FALSE, 0, ptr::null());
+                            glBindBuffer(GL_ARRAY_BUFFER, b_w);
+                            glEnableVertexAttribArray(6);
+                            glVertexAttribPointer(6, 4, GL_FLOAT, GL_FALSE, 0, ptr::null());
+                            skinned_on = true;
+                        }
+                    }
+                    if !skinned_on && prog.u_skinned >= 0 {
+                        glUniform1i(prog.u_skinned, 0);
+                    }
+
                     glBindVertexArray(gpu.vao);
-                    if let Some(&(_, vb)) = self.vcol_vbos.get(&obj.id) {
+                    if !skinned_on {
+                        glDisableVertexAttribArray(5);
+                        glDisableVertexAttribArray(6);
+                    }
+                    if let Some(&(_, wb)) = self.weight_vbos.get(&obj.id) {
+                        glBindBuffer(GL_ARRAY_BUFFER, wb);
+                        glEnableVertexAttribArray(4);
+                        glVertexAttribPointer(4, 3, GL_FLOAT, GL_FALSE, 0, ptr::null());
+                        glUniform1i(prog.u_use_tex, 0);
+                    } else if let Some(&(_, vb)) = self.vcol_vbos.get(&obj.id) {
                         glBindBuffer(GL_ARRAY_BUFFER, vb);
                         glEnableVertexAttribArray(4);
                         glVertexAttribPointer(4, 3, GL_FLOAT, GL_FALSE, 0, ptr::null());
@@ -2343,7 +2492,12 @@ impl Renderer {
                     glUniform1i(prog.u_shadow_map, 2);
                     glUniform1i(prog.u_shadow_on, 1);
                     glUniform1i(prog.u_shadow_catcher, 1);
+                    if prog.u_skinned >= 0 {
+                        glUniform1i(prog.u_skinned, 0);
+                    }
                     glDisableVertexAttribArray(4);
+                    glDisableVertexAttribArray(5);
+                    glDisableVertexAttribArray(6);
                     glVertexAttrib3f(4, 1.0, 1.0, 1.0);
                     glDepthMask(GL_FALSE);
                     glBindVertexArray(self.catcher_vao);
@@ -2645,7 +2799,36 @@ impl Renderer {
             );
             glEnable(GL_DEPTH_TEST);
 
-            // 5b. Light Gizmo wireframes (Sun/Point/Spot/Area)
+            // 5b. Light & Camera Gizmo wireframes
+            for (&cid, cam_obj) in &engine.rig.cameras {
+                if engine.rig.cam_view && engine.rig.active_cam == Some(cid) {
+                    continue;
+                }
+                let Some(obj) = engine.scene.find(cid) else { continue };
+                if !engine.scene.is_object_effectively_visible(obj) {
+                    continue;
+                }
+                let wm = engine.scene.world_matrix(cid);
+                let sel = engine.scene.is_selected(cid);
+                let col = if sel { [1.0, 0.72, 0.22, 1.0] } else { [0.68, 0.78, 0.92, 0.9] };
+                let apex = wm.transform_point(Vec3::ZERO);
+                let d = 0.75;
+                let hh = d * (cam_obj.fovy_deg().to_radians() * 0.5).tan();
+                let hw = hh * (w as f32 / h.max(1) as f32).clamp(0.4, 2.4);
+                let c0 = wm.transform_point(Vec3::new(-hw, -hh, -d));
+                let c1 = wm.transform_point(Vec3::new(hw, -hh, -d));
+                let c2 = wm.transform_point(Vec3::new(hw, hh, -d));
+                let c3 = wm.transform_point(Vec3::new(-hw, hh, -d));
+                for (a, b) in [(apex, c0), (apex, c1), (apex, c2), (apex, c3), (c0, c1), (c1, c2), (c2, c3), (c3, c0)] {
+                    push_line(&mut light_gizmo_verts, a, b, col);
+                }
+                let up0 = wm.transform_point(Vec3::new(-hw * 0.5, hh + 0.04, -d));
+                let up1 = wm.transform_point(Vec3::new(hw * 0.5, hh + 0.04, -d));
+                let up2 = wm.transform_point(Vec3::new(0.0, hh + 0.24, -d));
+                push_line(&mut light_gizmo_verts, up0, up1, col);
+                push_line(&mut light_gizmo_verts, up1, up2, col);
+                push_line(&mut light_gizmo_verts, up2, up0, col);
+            }
             if !light_gizmo_verts.is_empty() {
                 glViewport(0, 0, w, h);
                 glBindBuffer(GL_ARRAY_BUFFER, self.light_gizmo_vbo);
@@ -2662,6 +2845,78 @@ impl Renderer {
                 glBindVertexArray(self.light_gizmo_vao);
                 glDrawArrays(GL_LINES, 0, (light_gizmo_verts.len() / 7) as GLsizei);
                 glBindVertexArray(0);
+            }
+
+            // 5c. Armature Bone Display (octahedral wireframes, optional X-Ray)
+            for (&aid, arm) in &engine.rig.armatures {
+                let Some(obj) = engine.scene.find(aid) else { continue };
+                if !engine.scene.is_object_effectively_visible(obj) {
+                    continue;
+                }
+                let wm = engine.scene.world_matrix(aid);
+                let mats = arm.pose_matrices();
+                let mut bverts: Vec<f32> = Vec::new();
+                let arm_sel = engine.active_armature_id() == Some(aid);
+                for (i, b) in arm.bones.iter().enumerate() {
+                    let m = wm * mats[i];
+                    let len = b.length();
+                    let w_rad = (len * 0.14).clamp(0.03, 0.18);
+                    let head = m.transform_point(Vec3::ZERO);
+                    let mid = m.transform_point(Vec3::new(0.0, len * 0.25, 0.0));
+                    let tail = m.transform_point(Vec3::new(0.0, len, 0.0));
+                    let p0 = m.transform_point(Vec3::new(w_rad, len * 0.25, 0.0));
+                    let p1 = m.transform_point(Vec3::new(0.0, len * 0.25, w_rad));
+                    let p2 = m.transform_point(Vec3::new(-w_rad, len * 0.25, 0.0));
+                    let p3 = m.transform_point(Vec3::new(0.0, len * 0.25, -w_rad));
+                    let is_act = arm_sel && i == arm.active_bone;
+                    let col = if is_act {
+                        [1.0, 0.65, 0.15, 1.0]
+                    } else if arm_sel {
+                        [0.32, 0.92, 0.96, 0.95]
+                    } else {
+                        [0.75, 0.80, 0.86, 0.85]
+                    };
+                    for &(a, c) in &[
+                        (head, p0), (head, p1), (head, p2), (head, p3),
+                        (tail, p0), (tail, p1), (tail, p2), (tail, p3),
+                        (p0, p1), (p1, p2), (p2, p3), (p3, p0),
+                        (head, mid),
+                    ] {
+                        push_line(&mut bverts, a, c, col);
+                    }
+                    push_diamond(&mut bverts, head, w_rad * 0.45, col);
+                    if b.parent >= 0 && (b.parent as usize) < mats.len() {
+                        let pm = wm * mats[b.parent as usize];
+                        let pl = arm.bones[b.parent as usize].length();
+                        let ptail = pm.transform_point(Vec3::new(0.0, pl, 0.0));
+                        if (ptail - head).length() > 0.02 {
+                            push_line(&mut bverts, ptail, head, [0.95, 0.95, 0.95, 0.45]);
+                        }
+                    }
+                }
+                if !bverts.is_empty() {
+                    if arm.xray {
+                        glDisable(GL_DEPTH_TEST);
+                    }
+                    glViewport(0, 0, w, h);
+                    glBindBuffer(GL_ARRAY_BUFFER, self.light_gizmo_vbo);
+                    glBufferData(
+                        GL_ARRAY_BUFFER,
+                        (bverts.len() * size_of::<f32>()) as GLsizeiptr,
+                        bverts.as_ptr() as *const c_void,
+                        GL_DYNAMIC_DRAW,
+                    );
+                    glUseProgram(self.line_prog.id);
+                    glUniformMatrix4fv(self.line_prog.u_mvp, 1, GL_FALSE, vp.m.as_ptr());
+                    glUniform1f(self.line_prog.u_alpha, 0.96);
+                    glLineWidth(2.6);
+                    glBindVertexArray(self.light_gizmo_vao);
+                    glDrawArrays(GL_LINES, 0, (bverts.len() / 7) as GLsizei);
+                    glBindVertexArray(0);
+                    if arm.xray {
+                        glEnable(GL_DEPTH_TEST);
+                    }
+                }
             }
 
             // 6. Full-screen Post-Processing pass (offscreen FBO -> screen)
@@ -2722,6 +2977,15 @@ impl Drop for Renderer {
             unsafe { glDeleteTextures(1, &tex) };
         }
         for &(_, vbo) in self.vcol_vbos.values() {
+            unsafe { glDeleteBuffers(1, &vbo) };
+        }
+        for &(_, b_idx, b_w) in self.skin_vbos.values() {
+            unsafe {
+                glDeleteBuffers(1, &b_idx);
+                glDeleteBuffers(1, &b_w);
+            }
+        }
+        for &(_, vbo) in self.weight_vbos.values() {
             unsafe { glDeleteBuffers(1, &vbo) };
         }
         unsafe {

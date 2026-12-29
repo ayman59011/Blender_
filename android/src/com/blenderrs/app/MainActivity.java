@@ -155,6 +155,56 @@ public class MainActivity extends Activity {
     private SeekBar lightIntBar, sunElevBar, sunAzimBar, expBar;
     private CheckBox shadowOnBox, catcherBox, bloomBox, ssaoBox, fxaaBox;
 
+    // v1.3 Rigging & Skinning + v1.4 Animation, Timeline & Cameras
+    private LinearLayout graphOverlayPanel;
+    private GraphEditorView graphEditorView;
+    private TextView graphToggleBtn;
+    private LinearLayout timelineBar;
+    private TextView tlPlayBtn, tlFrameLabel, tlLoopBtn, tlAutoBtn, tlFpsBtn;
+    private SeekBar tlScrubBar;
+    private TextView rigInfoLabel, rigXrayBtn, rigWpBtn, rigWpSubBtn, camViewBtn, camSafeBtn;
+    private SeekBar boneRotXBar, boneRotYBar, boneRotZBar, camFocalBar;
+    private LinearLayout poseListBox;
+    private boolean curIsArm = false, curArmXray = true, curSkinned = false, curWpOn = false, curWpSub = false;
+    private int curActiveBone = 0, curBoneCount = 0;
+    private float curBoneRx = 0f, curBoneRy = 0f, curBoneRz = 0f;
+    private float curWpRad = 0.35f, curWpStr = 0.5f;
+    private boolean curIsCam = false, curCamView = false, curSafeFrames = true, curCamDof = false;
+    private float curCamFocal = 50f, curCamFocus = 6f, curCamFstop = 2.8f;
+    private float curAnimFrame = 1f;
+    private int curAnimStart = 1, curAnimEnd = 120, curAnimFps = 24, curAnimInterp = 2;
+    private boolean curAnimPlaying = false, curAnimLoop = true, curAnimAuto = false;
+    private long lastAnimTickMs = 0L;
+    private final android.os.Handler animHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable animTickRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!curAnimPlaying || glView == null) return;
+            long now = android.os.SystemClock.uptimeMillis();
+            final float dt = lastAnimTickMs == 0L ? 16f : Math.min(100f, (float) (now - lastAnimTickMs));
+            lastAnimTickMs = now;
+            glView.queueEvent(() -> {
+                final float nf = NativeBridge.animTick(dt);
+                if (nf >= 0f) {
+                    glView.requestRender();
+                    runOnUiThread(() -> {
+                        curAnimFrame = nf;
+                        if (tlFrameLabel != null) tlFrameLabel.setText(String.format("F%d", Math.round(nf)));
+                        if (tlScrubBar != null) {
+                            updatingSliders = true;
+                            tlScrubBar.setProgress(Math.max(0, Math.min(Math.max(1, curAnimEnd - curAnimStart), Math.round(nf) - curAnimStart)));
+                            updatingSliders = false;
+                        }
+                        if (graphOverlayPanel != null && graphOverlayPanel.getVisibility() == View.VISIBLE) {
+                            refreshGraphEditor();
+                        }
+                    });
+                }
+            });
+            if (curAnimPlaying) animHandler.postDelayed(this, 33L);
+        }
+    };
+
     private float[] curPbrEm = new float[]{1f, 0.45f, 0.15f};
     private float curPbrEmStr = 0f, curPbrAo = 1f, curPbrNormStr = 0f, curPbrAlpha = 1f, curPbrCutoff = 0.5f, curPbrProcScale = 6f;
     private int curPbrAlphaMode = 0, curPbrProc = 0, curShaderPreset = 0;
@@ -322,6 +372,16 @@ public class MainActivity extends Activity {
         shaderOverlayPanel.setVisibility(View.GONE);
         root.addView(shaderOverlayPanel);
 
+        // 6d. Floating 2D Animation Graph Editor (v1.4)
+        graphOverlayPanel = buildGraphEditorPanel();
+        graphOverlayPanel.setVisibility(View.GONE);
+        root.addView(graphOverlayPanel);
+
+        // 6e. Interactive Timeline Bar (v1.4)
+        timelineBar = buildTimelineBar();
+        applyChromeDir(timelineBar);
+        root.addView(timelineBar);
+
         // 7. Radial Pie Menu overlay (long-press viewport)
         pieMenu = new PieMenuView(this);
         pieMenu.setListener(new PieMenuView.Listener() {
@@ -378,6 +438,8 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onPause() {
+        curAnimPlaying = false;
+        animHandler.removeCallbacks(animTickRunnable);
         if (hasUnsavedChanges && glView != null) {
             final File dir = getFilesDir();
             glView.queueEvent(() -> {
@@ -581,6 +643,16 @@ public class MainActivity extends Activity {
             if (show) refreshShaderGraph();
         });
         row.addView(shdToggleBtn);
+
+        graphToggleBtn = chipButton(Strings.graphBtn(), COL_BTN, 0xFF7CE8A8);
+        graphToggleBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        graphToggleBtn.setOnClickListener(v -> {
+            boolean show = graphOverlayPanel.getVisibility() != View.VISIBLE;
+            graphOverlayPanel.setVisibility(show ? View.VISIBLE : View.GONE);
+            highlightChip(graphToggleBtn, show);
+            if (show) refreshGraphEditor();
+        });
+        row.addView(graphToggleBtn);
 
         addDivider(row, true);
 
@@ -1718,6 +1790,162 @@ public class MainActivity extends Activity {
         assetIoSection.addView(ioRow2);
         content.addView(assetIoSection);
 
+        // --- PHASE 12 (v1.3): RIGGING & SKINNING ---
+        LinearLayout rigSection = new LinearLayout(this);
+        rigSection.setOrientation(LinearLayout.VERTICAL);
+        rigSection.addView(sectionHeader(Strings.secRig()));
+        rigInfoLabel = smallLabel("No Armature selected");
+        rigSection.addView(rigInfoLabel);
+
+        LinearLayout rigRow1 = new LinearLayout(this);
+        TextView addArmBtn = chipButton(Strings.addArmature(), 0xFF285566, Color.WHITE);
+        addArmBtn.setOnClickListener(v -> runResultAndSync(NativeBridge::addArmatureObject));
+        TextView addBoneBtn = chipButton(Strings.addBone(), COL_BTN, COL_CYAN);
+        addBoneBtn.setOnClickListener(v -> runResultAndSync(NativeBridge::armatureAddBone));
+        TextView delBoneBtn = chipButton(Strings.delBone(), 0xFF5A2A2A, Color.WHITE);
+        delBoneBtn.setOnClickListener(v -> runResultAndSync(NativeBridge::armatureDeleteBone));
+        rigRow1.addView(addArmBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.2f));
+        rigRow1.addView(addBoneBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        rigRow1.addView(delBoneBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.9f));
+        rigSection.addView(rigRow1);
+
+        LinearLayout rigRow2 = new LinearLayout(this);
+        TextView prevBoneBtn = chipButton("< Bone", COL_BTN, COL_TEXT);
+        prevBoneBtn.setOnClickListener(v -> runResultAndSync(() -> NativeBridge.armatureSelectBone(Math.max(0, curActiveBone - 1))));
+        TextView nextBoneBtn = chipButton("Bone >", COL_BTN, COL_TEXT);
+        nextBoneBtn.setOnClickListener(v -> runResultAndSync(() -> NativeBridge.armatureSelectBone(Math.min(Math.max(0, curBoneCount - 1), curActiveBone + 1))));
+        rigXrayBtn = chipButton(Strings.xrayBones(), COL_BTN, COL_CYAN);
+        rigXrayBtn.setOnClickListener(v -> runResultAndSync(() -> NativeBridge.armatureSetXray(!curArmXray)));
+        rigRow2.addView(prevBoneBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        rigRow2.addView(nextBoneBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        rigRow2.addView(rigXrayBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.2f));
+        rigSection.addView(rigRow2);
+
+        LinearLayout rigRow3 = new LinearLayout(this);
+        TextView autoWBtn = chipButton(Strings.autoWeights(), 0xFF3E4E24, 0xFFE6FFBC);
+        autoWBtn.setOnClickListener(v -> runResultAndSync(NativeBridge::parentAutoWeights));
+        rigWpBtn = chipButton(Strings.weightPaint(), COL_BTN, 0xFFFFB84D);
+        rigWpBtn.setOnClickListener(v -> runResultAndSync(() -> NativeBridge.weightPaintEnable(!curWpOn)));
+        rigWpSubBtn = chipButton(Strings.wpSub(), COL_BTN, COL_TEXT);
+        rigWpSubBtn.setOnClickListener(v -> {
+            curWpSub = !curWpSub;
+            highlightChip(rigWpSubBtn, curWpSub);
+            glView.queueEvent(() -> NativeBridge.setWeightBrush(curWpRad, curWpStr, curWpSub));
+        });
+        rigRow3.addView(autoWBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.2f));
+        rigRow3.addView(rigWpBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.2f));
+        rigRow3.addView(rigWpSubBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.8f));
+        rigSection.addView(rigRow3);
+
+        LinearLayout rigRow4 = new LinearLayout(this);
+        TextView normWBtn = chipButton(Strings.normWeights(), COL_BTN, COL_TEXT);
+        normWBtn.setOnClickListener(v -> runResultAndSync(NativeBridge::weightNormalize));
+        TextView ikBtn = chipButton(Strings.solveIk(), 0xFF423A68, Color.WHITE);
+        ikBtn.setOnClickListener(v -> runResultAndSync(() -> NativeBridge.solveIkToCursor(2)));
+        TextView restBtn = chipButton(Strings.restPose(), COL_BTN, COL_TEXT);
+        restBtn.setOnClickListener(v -> runResultAndSync(NativeBridge::armatureResetPose));
+        rigRow4.addView(normWBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        rigRow4.addView(ikBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.2f));
+        rigRow4.addView(restBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        rigSection.addView(rigRow4);
+
+        rigSection.addView(smallLabel("Bone Pose Rot (X / Y / Z)"));
+        SeekBar.OnSeekBarChangeListener boneRotL = new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar sb, int p, boolean fromUser) {
+                if (!fromUser || updatingSliders) return;
+                curBoneRx = boneRotXBar.getProgress() - 180f;
+                curBoneRy = boneRotYBar.getProgress() - 180f;
+                curBoneRz = boneRotZBar.getProgress() - 180f;
+                final float rx = curBoneRx, ry = curBoneRy, rz = curBoneRz;
+                glView.queueRenderAction(() -> NativeBridge.armatureSetPose(0f, 0f, 0f, rx, ry, rz, 1f, 1f, 1f));
+            }
+            @Override public void onStartTrackingTouch(SeekBar sb) {}
+            @Override public void onStopTrackingTouch(SeekBar sb) { syncState(); }
+        };
+        boneRotXBar = new SeekBar(this); boneRotXBar.setMax(360); boneRotXBar.setProgress(180); boneRotXBar.setOnSeekBarChangeListener(boneRotL);
+        boneRotYBar = new SeekBar(this); boneRotYBar.setMax(360); boneRotYBar.setProgress(180); boneRotYBar.setOnSeekBarChangeListener(boneRotL);
+        boneRotZBar = new SeekBar(this); boneRotZBar.setMax(360); boneRotZBar.setProgress(180); boneRotZBar.setOnSeekBarChangeListener(boneRotL);
+        rigSection.addView(boneRotXBar);
+        rigSection.addView(boneRotYBar);
+        rigSection.addView(boneRotZBar);
+
+        TextView savePoseBtn = fullWidthButton(Strings.savePose(), 0xFF2D4C5A, Color.WHITE);
+        savePoseBtn.setOnClickListener(v -> runResultAndSync(() -> NativeBridge.poseSave("")));
+        rigSection.addView(savePoseBtn);
+        poseListBox = new LinearLayout(this);
+        poseListBox.setOrientation(LinearLayout.VERTICAL);
+        rigSection.addView(poseListBox);
+        content.addView(rigSection);
+
+        // --- PHASE 13 (v1.4): CAMERA & ANIMATION ---
+        LinearLayout animCamSection = new LinearLayout(this);
+        animCamSection.setOrientation(LinearLayout.VERTICAL);
+        animCamSection.addView(sectionHeader(Strings.secAnimCam()));
+
+        LinearLayout camRow1 = new LinearLayout(this);
+        TextView addCamBtn = chipButton(Strings.addCamera(), 0xFF334A66, Color.WHITE);
+        addCamBtn.setOnClickListener(v -> runResultAndSync(NativeBridge::addCameraObject));
+        camViewBtn = chipButton(Strings.camView(), COL_BTN, COL_CYAN);
+        camViewBtn.setOnClickListener(v -> runResultAndSync(() -> NativeBridge.setCameraView(!curCamView)));
+        TextView nextCamBtn = chipButton(Strings.nextCam(), COL_BTN, COL_TEXT);
+        nextCamBtn.setOnClickListener(v -> runResultAndSync(NativeBridge::cycleCamera));
+        camRow1.addView(addCamBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        camRow1.addView(camViewBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.1f));
+        camRow1.addView(nextCamBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        animCamSection.addView(camRow1);
+
+        camSafeBtn = chipButton(Strings.safeFrames(), COL_BTN, COL_TEXT);
+        camSafeBtn.setOnClickListener(v -> {
+            curSafeFrames = !curSafeFrames;
+            highlightChip(camSafeBtn, curSafeFrames);
+            glView.queueRenderAction(() -> NativeBridge.setSafeFrames(curSafeFrames));
+        });
+        animCamSection.addView(camSafeBtn);
+
+        animCamSection.addView(smallLabel("Focal Length (mm)"));
+        camFocalBar = new SeekBar(this);
+        camFocalBar.setMax(180);
+        camFocalBar.setProgress(35);
+        camFocalBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar sb, int p, boolean fromUser) {
+                if (!fromUser || updatingSliders) return;
+                curCamFocal = 15f + p;
+                final float f = curCamFocal;
+                glView.queueRenderAction(() -> NativeBridge.updateActiveCamera(f, curCamDof, curCamFocus, curCamFstop));
+            }
+            @Override public void onStartTrackingTouch(SeekBar sb) {}
+            @Override public void onStopTrackingTouch(SeekBar sb) { syncState(); }
+        });
+        animCamSection.addView(camFocalBar);
+
+        LinearLayout keyRow = new LinearLayout(this);
+        TextView kLrs = chipButton(Strings.keyLocRot(), 0xFF5A4218, 0xFFFFE599);
+        kLrs.setOnClickListener(v -> {
+            runResultAndSync(() -> NativeBridge.insertKeyframe(3));
+            refreshGraphEditor();
+        });
+        TextView kBone = chipButton(Strings.keyBone(), 0xFF2B525A, COL_CYAN);
+        kBone.setOnClickListener(v -> {
+            runResultAndSync(() -> NativeBridge.insertKeyframe(6));
+            refreshGraphEditor();
+        });
+        TextView kDel = chipButton(Strings.delKey(), 0xFF5A2A2A, Color.WHITE);
+        kDel.setOnClickListener(v -> {
+            runResultAndSync(NativeBridge::deleteKeyframe);
+            refreshGraphEditor();
+        });
+        keyRow.addView(kLrs, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        keyRow.addView(kBone, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        keyRow.addView(kDel, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        animCamSection.addView(keyRow);
+
+        animCamSection.addView(buttonGrid(Strings.interpNames(), 4, idx -> {
+            curAnimInterp = idx;
+            runResultAndSync(() -> NativeBridge.animSetInterp(idx));
+            refreshGraphEditor();
+        }, 0xFF2A3B2E));
+        content.addView(animCamSection);
+
         // --- MATERIAL ---
         content.addView(sectionHeader(Strings.secMaterial()));
         LinearLayout swatchRow1 = new LinearLayout(this);
@@ -2034,6 +2262,101 @@ public class MainActivity extends Activity {
                 curSsaoStr = (float) ppo.optDouble("ssaoStr", 0.45);
                 curVig = (float) ppo.optDouble("vig", 0.22);
                 curFxaaOn = ppo.optBoolean("fxaa", true);
+            }
+            JSONObject rigo = s.optJSONObject("rig");
+            if (rigo != null) {
+                curIsArm = rigo.optBoolean("isArm", false);
+                curArmXray = rigo.optBoolean("xray", true);
+                curSkinned = rigo.optBoolean("skinned", false);
+                curWpOn = rigo.optBoolean("wp", false);
+                curWpSub = rigo.optBoolean("wpSub", false);
+                curWpRad = (float) rigo.optDouble("wpRadius", 0.35);
+                curWpStr = (float) rigo.optDouble("wpStr", 0.5);
+                curActiveBone = rigo.optInt("active", 0);
+                JSONArray bonesArr = rigo.optJSONArray("bones");
+                curBoneCount = bonesArr != null ? bonesArr.length() : 0;
+                JSONArray poseArr = rigo.optJSONArray("pose");
+                if (poseArr != null && poseArr.length() >= 6) {
+                    curBoneRx = (float) poseArr.optDouble(3, 0);
+                    curBoneRy = (float) poseArr.optDouble(4, 0);
+                    curBoneRz = (float) poseArr.optDouble(5, 0);
+                }
+                curIsCam = rigo.optBoolean("isCam", false);
+                curCamFocal = (float) rigo.optDouble("focal", 50.0);
+                curCamDof = rigo.optBoolean("dof", false);
+                curCamFocus = (float) rigo.optDouble("focus", 6.0);
+                curCamFstop = (float) rigo.optDouble("fstop", 2.8);
+                curCamView = rigo.optBoolean("camView", false);
+                curSafeFrames = rigo.optBoolean("safe", true);
+                curAnimFrame = (float) rigo.optDouble("frame", 1.0);
+                curAnimStart = rigo.optInt("start", 1);
+                curAnimEnd = rigo.optInt("end", 120);
+                curAnimFps = rigo.optInt("fps", 24);
+                curAnimPlaying = rigo.optBoolean("playing", false);
+                curAnimLoop = rigo.optBoolean("loop", true);
+                curAnimAuto = rigo.optBoolean("auto", false);
+                curAnimInterp = rigo.optInt("interp", 2);
+                glView.setWeightPaintActive(curWpOn);
+                if (rigInfoLabel != null) {
+                    if (curIsArm) {
+                        String bname = bonesArr != null && curActiveBone < bonesArr.length()
+                                ? bonesArr.optJSONObject(curActiveBone).optString("n", "Bone")
+                                : "Bone";
+                        rigInfoLabel.setText(String.format("Armature: %d bone(s) | Active: %s", curBoneCount, bname));
+                    } else if (curSkinned) {
+                        rigInfoLabel.setText(curWpOn ? "Weight Paint ACTIVE (touch mesh)" : "Skinned Mesh (GPU LBS)");
+                    } else {
+                        rigInfoLabel.setText("No Armature selected");
+                    }
+                }
+                if (rigXrayBtn != null) highlightChip(rigXrayBtn, curArmXray);
+                if (rigWpBtn != null) highlightChip(rigWpBtn, curWpOn);
+                if (rigWpSubBtn != null) highlightChip(rigWpSubBtn, curWpSub);
+                if (camViewBtn != null) highlightChip(camViewBtn, curCamView);
+                if (camSafeBtn != null) highlightChip(camSafeBtn, curSafeFrames);
+                if (tlPlayBtn != null) tlPlayBtn.setText(curAnimPlaying ? "||" : "▶");
+                if (tlLoopBtn != null) highlightChip(tlLoopBtn, curAnimLoop);
+                if (tlAutoBtn != null) highlightChip(tlAutoBtn, curAnimAuto);
+                if (tlFpsBtn != null) tlFpsBtn.setText(curAnimFps + "fps");
+                if (tlFrameLabel != null) tlFrameLabel.setText(String.format("F%d", Math.round(curAnimFrame)));
+                if (tlScrubBar != null) {
+                    updatingSliders = true;
+                    tlScrubBar.setMax(Math.max(1, curAnimEnd - curAnimStart));
+                    tlScrubBar.setProgress(Math.max(0, Math.min(Math.max(1, curAnimEnd - curAnimStart), Math.round(curAnimFrame) - curAnimStart)));
+                    updatingSliders = false;
+                }
+                if (boneRotXBar != null) {
+                    updatingSliders = true;
+                    boneRotXBar.setProgress(Math.max(0, Math.min(360, Math.round(curBoneRx + 180f))));
+                    boneRotYBar.setProgress(Math.max(0, Math.min(360, Math.round(curBoneRy + 180f))));
+                    boneRotZBar.setProgress(Math.max(0, Math.min(360, Math.round(curBoneRz + 180f))));
+                    if (camFocalBar != null) camFocalBar.setProgress(Math.max(0, Math.min(180, Math.round(curCamFocal - 15f))));
+                    updatingSliders = false;
+                }
+                if (poseListBox != null) {
+                    poseListBox.removeAllViews();
+                    JSONArray poses = rigo.optJSONArray("poses");
+                    if (poses != null && curIsArm) {
+                        for (int pi = 0; pi < poses.length(); pi++) {
+                            final int idx = pi;
+                            final String pname = poses.optString(pi, "Pose " + (pi + 1));
+                            LinearLayout prow = new LinearLayout(this);
+                            prow.setOrientation(LinearLayout.HORIZONTAL);
+                            TextView applyBtn = chipButton(pname, 0xFF284252, Color.WHITE);
+                            applyBtn.setOnClickListener(v -> runResultAndSync(() -> NativeBridge.poseApply(idx)));
+                            TextView delBtn = miniChip("X", 0xFF5A2A2A, Color.WHITE);
+                            delBtn.setOnClickListener(v -> runResultAndSync(() -> NativeBridge.poseDelete(idx)));
+                            prow.addView(applyBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                            prow.addView(delBtn);
+                            poseListBox.addView(prow);
+                        }
+                    }
+                }
+                if (curAnimPlaying) {
+                    lastAnimTickMs = android.os.SystemClock.uptimeMillis();
+                    animHandler.removeCallbacks(animTickRunnable);
+                    animHandler.postDelayed(animTickRunnable, 33L);
+                }
             }
             updatingSliders = true;
             for (int i = 0; i < procBtns.length; i++) if (procBtns[i] != null) highlightChip(procBtns[i], i == curPbrProc);
@@ -2602,6 +2925,154 @@ public class MainActivity extends Activity {
             final String json = NativeBridge.getShaderGraphJson();
             runOnUiThread(() -> shaderGraphView.setGraphJson(json));
         });
+    }
+
+    private LinearLayout buildGraphEditorPanel() {
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setBackground(roundBox(0xEE14181E, dp(10), 0xFF3E6A52));
+        panel.setPadding(dp(6), dp(6), dp(6), dp(6));
+
+        LinearLayout hdr = new LinearLayout(this);
+        hdr.setOrientation(LinearLayout.HORIZONTAL);
+        hdr.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title = new TextView(this);
+        title.setText("GRAPH EDITOR (Curves)");
+        title.setTextColor(0xFF7CE8A8);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        hdr.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView close = miniChip("X", 0xFF5A2A2A, Color.WHITE);
+        close.setOnClickListener(v -> {
+            graphOverlayPanel.setVisibility(View.GONE);
+            highlightChip(graphToggleBtn, false);
+        });
+        hdr.addView(close);
+        panel.addView(hdr);
+
+        graphEditorView = new GraphEditorView(this);
+        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(dp(300), dp(150));
+        glp.topMargin = dp(4);
+        glp.bottomMargin = dp(4);
+        panel.addView(graphEditorView, glp);
+
+        panel.addView(buttonGrid(Strings.interpNames(), 4, idx -> {
+            curAnimInterp = idx;
+            runResultAndSync(() -> NativeBridge.animSetInterp(idx));
+            refreshGraphEditor();
+        }, 0xFF243B2E));
+
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        lp.gravity = Gravity.BOTTOM | Gravity.START;
+        lp.leftMargin = dp(60);
+        lp.bottomMargin = dp(86);
+        panel.setLayoutParams(lp);
+        return panel;
+    }
+
+    private void refreshGraphEditor() {
+        if (glView == null || graphEditorView == null) return;
+        glView.queueEvent(() -> {
+            final String json = NativeBridge.getGraphJson();
+            runOnUiThread(() -> graphEditorView.setGraphJson(json));
+        });
+    }
+
+    private LinearLayout buildTimelineBar() {
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setBackground(roundBox(0xD81B1E24, dp(8), COL_PANEL_BORDER));
+        bar.setPadding(dp(6), dp(3), dp(6), dp(3));
+
+        tlPlayBtn = miniChip("▶", 0xFF2D5944, Color.WHITE);
+        tlPlayBtn.setOnClickListener(v -> {
+            curAnimPlaying = !curAnimPlaying;
+            final boolean p = curAnimPlaying;
+            tlPlayBtn.setText(p ? "||" : "▶");
+            glView.queueEvent(() -> NativeBridge.animSetPlaying(p));
+            if (p) {
+                lastAnimTickMs = android.os.SystemClock.uptimeMillis();
+                animHandler.removeCallbacks(animTickRunnable);
+                animHandler.postDelayed(animTickRunnable, 16L);
+            } else {
+                animHandler.removeCallbacks(animTickRunnable);
+                syncState();
+            }
+        });
+        bar.addView(tlPlayBtn);
+
+        tlFrameLabel = new TextView(this);
+        tlFrameLabel.setText("F1");
+        tlFrameLabel.setTextColor(COL_ORANGE);
+        tlFrameLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
+        tlFrameLabel.setTypeface(Typeface.DEFAULT_BOLD);
+        tlFrameLabel.setPadding(dp(6), 0, dp(4), 0);
+        bar.addView(tlFrameLabel);
+
+        tlScrubBar = new SeekBar(this);
+        tlScrubBar.setMax(119);
+        tlScrubBar.setProgress(0);
+        tlScrubBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar sb, int p, boolean fromUser) {
+                if (!fromUser || updatingSliders) return;
+                final float fr = curAnimStart + p;
+                curAnimFrame = fr;
+                tlFrameLabel.setText(String.format("F%d", Math.round(fr)));
+                glView.queueRenderAction(() -> NativeBridge.animSetFrame(fr));
+                if (graphOverlayPanel != null && graphOverlayPanel.getVisibility() == View.VISIBLE) {
+                    refreshGraphEditor();
+                }
+            }
+            @Override public void onStartTrackingTouch(SeekBar sb) {}
+            @Override public void onStopTrackingTouch(SeekBar sb) { syncState(); }
+        });
+        bar.addView(tlScrubBar, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView keyBtn = miniChip("◆", 0xFF5A4218, 0xFFFFE599);
+        keyBtn.setOnClickListener(v -> {
+            runResultAndSync(() -> NativeBridge.insertKeyframe(3));
+            refreshGraphEditor();
+        });
+        bar.addView(keyBtn);
+
+        tlAutoBtn = miniChip(Strings.autoKey(), COL_BTN, 0xFFFF8080);
+        tlAutoBtn.setOnClickListener(v -> {
+            curAnimAuto = !curAnimAuto;
+            highlightChip(tlAutoBtn, curAnimAuto);
+            glView.queueEvent(() -> NativeBridge.animSetConfig(curAnimFps, curAnimStart, curAnimEnd, curAnimLoop, curAnimAuto));
+        });
+        bar.addView(tlAutoBtn);
+
+        tlLoopBtn = miniChip(Strings.loopLbl(), COL_BTN, COL_TEXT);
+        tlLoopBtn.setOnClickListener(v -> {
+            curAnimLoop = !curAnimLoop;
+            highlightChip(tlLoopBtn, curAnimLoop);
+            glView.queueEvent(() -> NativeBridge.animSetConfig(curAnimFps, curAnimStart, curAnimEnd, curAnimLoop, curAnimAuto));
+        });
+        bar.addView(tlLoopBtn);
+
+        tlFpsBtn = miniChip("24fps", COL_BTN, COL_CYAN);
+        tlFpsBtn.setOnClickListener(v -> {
+            curAnimFps = curAnimFps == 24 ? 30 : (curAnimFps == 30 ? 60 : 24);
+            tlFpsBtn.setText(curAnimFps + "fps");
+            glView.queueEvent(() -> NativeBridge.animSetConfig(curAnimFps, curAnimStart, curAnimEnd, curAnimLoop, curAnimAuto));
+        });
+        bar.addView(tlFpsBtn);
+
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        lp.gravity = Gravity.BOTTOM;
+        lp.leftMargin = dp(8);
+        lp.rightMargin = dp(8);
+        lp.bottomMargin = dp(38);
+        bar.setLayoutParams(lp);
+        return bar;
     }
 
     private void pushPbrSettings() {
