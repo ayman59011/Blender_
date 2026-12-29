@@ -1585,4 +1585,28 @@ mod tests {
         }
         assert!(eng.env.sky.sun_elevation_deg < 20.0); // Sunset preset last
     }
+
+    #[test]
+    fn test_v42_v43_modifiers_and_paint_filters() {
+        use crate::modifiers::{apply_modifier, Modifier, ModifierKind};
+        use crate::paint::PaintTexture;
+
+        // 1. v4.2 Wave & Spherify non-destructive modifiers
+        let cube = Mesh::cube(2.0);
+        let wave = apply_modifier(&cube, &Modifier::default_of(1, ModifierKind::Wave));
+        assert_eq!(wave.indices.len(), cube.indices.len());
+        let sph = apply_modifier(&cube, &Modifier::default_of(2, ModifierKind::Spherify));
+        assert_eq!(sph.indices.len(), cube.indices.len());
+
+        // 2. v4.3 Texture paint filters: Mirror X, Blur, Invert
+        let mut tex = PaintTexture::new_solid(32, 32, [0.2, 0.5, 0.8]);
+        tex.pixels[0] = 250; // left corner marker
+        tex.mirror_horizontal();
+        let right_idx = 31 * 4;
+        assert_eq!(tex.pixels[right_idx], 250, "mirrored pixel should match");
+        tex.box_blur();
+        let before_inv = tex.pixels[0];
+        tex.invert_rgb();
+        assert_eq!(tex.pixels[0], 255 - before_inv);
+    }
 }

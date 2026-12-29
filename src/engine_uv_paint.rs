@@ -417,6 +417,28 @@ impl Engine {
         Ok(msg)
     }
 
+    /// v4.3.0: Applies a texture filter to the active object's `paint_tex`:
+    /// `0 = Mirror X`, `1 = Box Blur`, `2 = Invert RGB`.
+    pub fn paint_texture_filter(&mut self, action: i32) -> Result<String, String> {
+        let id = self.scene.active_id.ok_or("Select an object first")?;
+        self.scene.push_undo();
+        let o = self.scene.find_mut(id).ok_or("Object not found")?;
+        let col = o.material.base_color;
+        if o.paint_tex.is_none() {
+            o.paint_tex = Some(PaintTexture::new_solid(256, 256, col));
+        }
+        let tex = o.paint_tex.as_mut().unwrap();
+        let label = match action {
+            0 => { tex.mirror_horizontal(); "Texture Mirror X" }
+            1 => { tex.box_blur(); "Texture Blur" }
+            _ => { tex.invert_rgb(); "Texture Invert" }
+        };
+        o.mesh_mut().bump_revision();
+        self.status_message = label.to_string();
+        self.mark_dirty();
+        Ok(label.to_string())
+    }
+
     /// Bakes `0=AO`, `1=Normal`, or `2=Cavity` onto the active object's `paint_tex`.
     /// If 2+ objects are selected, treats the non-active selected object as the High-Poly source!
     pub fn bake_active_texture(&mut self, kind_id: i32, size: i32) -> Result<String, String> {

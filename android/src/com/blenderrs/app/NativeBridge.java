@@ -243,6 +243,9 @@ public final class NativeBridge {
     // v4.1.0: Lighting Rig Presets
     public static native String applyLightingRig(int preset);
 
+    // v4.3.0: Texture Paint Filters (Mirror X, Blur, Invert)
+    public static native String paintTextureFilter(int action);
+
     public static native void undo();
     public static native void redo();
     public static native void onTrimMemory(int level);

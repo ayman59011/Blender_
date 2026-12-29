@@ -23,6 +23,8 @@ pub enum ModifierKind {
     Remesh = 8,
     Triangulate = 9,
     WeightedNormal = 10,
+    Wave = 11,
+    Spherify = 12,
 }
 
 impl ModifierKind {
@@ -39,6 +41,8 @@ impl ModifierKind {
             8 => Self::Remesh,
             9 => Self::Triangulate,
             10 => Self::WeightedNormal,
+            11 => Self::Wave,
+            12 => Self::Spherify,
             _ => Self::Mirror,
         }
     }
@@ -56,6 +60,8 @@ impl ModifierKind {
             Self::Remesh => "Remesh",
             Self::Triangulate => "Triangulate",
             Self::WeightedNormal => "WeightedNorm",
+            Self::Wave => "Wave",
+            Self::Spherify => "Spherify",
         }
     }
 }
@@ -191,6 +197,26 @@ impl Modifier {
                 sub_mode: 0,
                 flags: 0,
             },
+            ModifierKind::Wave => Self {
+                id,
+                kind,
+                enabled: true,
+                param1: 0.25, // amplitude
+                param2: 2.2,  // frequency
+                count: 0,
+                sub_mode: 0,
+                flags: 0,
+            },
+            ModifierKind::Spherify => Self {
+                id,
+                kind,
+                enabled: true,
+                param1: 0.85, // factor
+                param2: 1.2,  // target radius
+                count: 0,
+                sub_mode: 0,
+                flags: 0,
+            },
         }
     }
 
@@ -235,6 +261,8 @@ impl Modifier {
             ),
             ModifierKind::Triangulate => "Tris".to_string(),
             ModifierKind::WeightedNormal => "Area×Ang".to_string(),
+            ModifierKind::Wave => format!("a={:.2} f={:.1}", self.param1, self.param2),
+            ModifierKind::Spherify => format!("{:.0}% r={:.1}", self.param1 * 100.0, self.param2),
         }
     }
 }
@@ -277,6 +305,8 @@ pub fn apply_modifier(mesh: &Mesh, m: &Modifier) -> Mesh {
         }
         ModifierKind::Triangulate => apply_triangulate(mesh),
         ModifierKind::WeightedNormal => apply_weighted_normals(mesh),
+        ModifierKind::Wave => apply_wave(mesh, m.param1, m.param2),
+        ModifierKind::Spherify => apply_spherify(mesh, m.param1, m.param2),
     };
     out.smooth_shaded = mesh.smooth_shaded;
     if m.kind != ModifierKind::WeightedNormal {
@@ -288,6 +318,30 @@ pub fn apply_modifier(mesh: &Mesh, m: &Modifier) -> Mesh {
     }
     out.rebuild_wire_indices();
     out.compute_outline_normals();
+    out
+}
+
+fn apply_wave(mesh: &Mesh, amp: f32, freq: f32) -> Mesh {
+    let mut out = mesh.clone();
+    let f = freq.max(0.1);
+    for v in &mut out.vertices {
+        let r = (v.pos[0] * v.pos[0] + v.pos[2] * v.pos[2]).sqrt();
+        v.pos[1] += (r * f).sin() * amp;
+    }
+    out
+}
+
+fn apply_spherify(mesh: &Mesh, factor: f32, radius: f32) -> Mesh {
+    let mut out = mesh.clone();
+    let t = factor.clamp(0.0, 1.0);
+    let r = radius.max(0.05);
+    for v in &mut out.vertices {
+        let p = Vec3::new(v.pos[0], v.pos[1], v.pos[2]);
+        let dir = p.normalized_or(Vec3::Y);
+        let sp = dir * r;
+        let res = p.lerp(sp, t);
+        v.pos = res.to_array();
+    }
     out
 }
 

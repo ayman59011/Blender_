@@ -161,7 +161,7 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_onSurfaceCreated(
         match Renderer::new() {
             Ok(r) => {
                 app.renderer = Some(r);
-                log_info("Rust Renderer v4.1.0 ready");
+                log_info("Rust Renderer v4.3.0 ready");
             }
             Err(e) => {
                 log_error(&format!("Renderer init error: {e}"));
@@ -2595,6 +2595,19 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_applyLightingRig(
 ) -> JString {
     let msg = with_app("ERR:Panic".to_string(), |app| {
         let r = app.engine.apply_lighting_rig(preset);
+        result_to_msg(&mut app.engine, r)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_paintTextureFilter(
+    env: JNIEnv,
+    _cls: JClass,
+    action: JInt,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let r = app.engine.paint_texture_filter(action);
         result_to_msg(&mut app.engine, r)
     });
     unsafe { new_jstring(env, &msg) }

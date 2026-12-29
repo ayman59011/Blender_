@@ -181,6 +181,58 @@ impl PaintTexture {
         }
         self.bump_revision();
     }
+
+    /// v4.3.0: Mirrors left half of the texture horizontally onto the right half.
+    pub fn mirror_horizontal(&mut self) {
+        let w = self.width as usize;
+        let h = self.height as usize;
+        let half = w / 2;
+        for y in 0..h {
+            for x in 0..half {
+                let src = (y * w + x) * 4;
+                let dst = (y * w + (w - 1 - x)) * 4;
+                for c in 0..4 {
+                    self.pixels[dst + c] = self.pixels[src + c];
+                }
+            }
+        }
+        self.bump_revision();
+    }
+
+    /// v4.3.0: Applies a single 3x3 box blur pass for soft painted transitions.
+    pub fn box_blur(&mut self) {
+        let w = self.width as usize;
+        let h = self.height as usize;
+        let src = self.pixels.clone();
+        for y in 1..h.saturating_sub(1) {
+            for x in 1..w.saturating_sub(1) {
+                let mut acc = [0u32; 3];
+                for dy in -1isize..=1 {
+                    for dx in -1isize..=1 {
+                        let i = (((y as isize + dy) as usize) * w + (x as isize + dx) as usize) * 4;
+                        acc[0] += src[i] as u32;
+                        acc[1] += src[i + 1] as u32;
+                        acc[2] += src[i + 2] as u32;
+                    }
+                }
+                let o = (y * w + x) * 4;
+                self.pixels[o] = (acc[0] / 9) as u8;
+                self.pixels[o + 1] = (acc[1] / 9) as u8;
+                self.pixels[o + 2] = (acc[2] / 9) as u8;
+            }
+        }
+        self.bump_revision();
+    }
+
+    /// v4.3.0: Inverts RGB channels while preserving alpha (useful for roughness/mask maps).
+    pub fn invert_rgb(&mut self) {
+        for px in self.pixels.chunks_exact_mut(4) {
+            px[0] = 255 - px[0];
+            px[1] = 255 - px[1];
+            px[2] = 255 - px[2];
+        }
+        self.bump_revision();
+    }
 }
 
 #[inline]

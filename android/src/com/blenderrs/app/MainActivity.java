@@ -1267,6 +1267,15 @@ public class MainActivity extends Activity {
         modifierSection.addView(buttonGrid(Strings.modNames(), 3, idx ->
                 runResultAndSync(() -> NativeBridge.addModifier(idx)), 0xFF2B3442));
 
+        LinearLayout v42ModRow = new LinearLayout(this);
+        TextView waveBtn = chipButton(Strings.t("Wave (v4.2)", "موجة (v4.2)"), 0xFF2E3F54, COL_CYAN);
+        waveBtn.setOnClickListener(v -> runResultAndSync(() -> NativeBridge.addModifier(11)));
+        TextView sphBtn = chipButton(Strings.t("Spherify (v4.2)", "تكوير (v4.2)"), 0xFF3E3454, Color.WHITE);
+        sphBtn.setOnClickListener(v -> runResultAndSync(() -> NativeBridge.addModifier(12)));
+        v42ModRow.addView(waveBtn, rowLp(1f));
+        v42ModRow.addView(sphBtn, rowLp(1f));
+        modifierSection.addView(v42ModRow);
+
         TextView applyAllBtn = fullWidthButton(Strings.applyAllMods(), 0xFF2C503B, 0xFFD9FFE6);
         applyAllBtn.setOnClickListener(v -> runResultAndSync(() -> NativeBridge.modifierAction(0, 6)));
         modifierSection.addView(applyAllBtn);
@@ -1573,6 +1582,19 @@ public class MainActivity extends Activity {
         TextView fillBtn = fullWidthButton(Strings.paintTools()[4], 0xFF5A3D22, 0xFFFFE5B8);
         fillBtn.setOnClickListener(v -> runResultAndSync(NativeBridge::paintFillAll));
         paintSection.addView(fillBtn);
+
+        paintSection.addView(smallLabel(Strings.t("Texture Ops (v4.3)", "أدوات النسيج (v4.3)")));
+        LinearLayout texOpsRow = new LinearLayout(this);
+        TextView tMir = chipButton(Strings.t("Mirror X", "تناظر X"), 0xFF2B4252, COL_CYAN);
+        tMir.setOnClickListener(v -> runResultAndSync(() -> NativeBridge.paintTextureFilter(0)));
+        TextView tBlur = chipButton(Strings.t("Blur", "تنعيم"), 0xFF33404C, Color.WHITE);
+        tBlur.setOnClickListener(v -> runResultAndSync(() -> NativeBridge.paintTextureFilter(1)));
+        TextView tInv = chipButton(Strings.t("Invert", "عكس ألوان"), 0xFF44334C, Color.WHITE);
+        tInv.setOnClickListener(v -> runResultAndSync(() -> NativeBridge.paintTextureFilter(2)));
+        texOpsRow.addView(tMir, rowLp(1f));
+        texOpsRow.addView(tBlur, rowLp(1f));
+        texOpsRow.addView(tInv, rowLp(1f));
+        paintSection.addView(texOpsRow);
 
         paintSection.addView(buttonGrid(Strings.bakeModes(), 3, idx ->
                 runResultAndSync(() -> NativeBridge.bakeTexture(idx, 128)), 0xFF3E2E4A));
@@ -4822,7 +4844,7 @@ public class MainActivity extends Activity {
         card.addView(title);
 
         TextView sub = new TextView(this);
-        sub.setText(Strings.t("Pure Rust 3D Editor · v4.1.0", "محرر ثلاثي الأبعاد بـ Rust · v4.1.0"));
+        sub.setText(Strings.t("Pure Rust 3D Editor · v4.3.0", "محرر ثلاثي الأبعاد بـ Rust · v4.3.0"));
         sub.setTextColor(COL_MUTED);
         sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         sub.setPadding(0, dp(4), 0, dp(18));
@@ -5143,7 +5165,7 @@ public class MainActivity extends Activity {
         box.addView(themeRow);
 
         new AlertDialog.Builder(this)
-                .setTitle(Strings.t("Settings (v4.1.0)", "الإعدادات (v4.1.0)"))
+                .setTitle(Strings.t("Settings (v4.3.0)", "الإعدادات (v4.3.0)"))
                 .setView(box)
                 .setPositiveButton(Strings.t("AR / EN", "تبديل اللغة"), (d, w) -> {
                     Strings.toggle(this);
@@ -5169,7 +5191,7 @@ public class MainActivity extends Activity {
         glView.queueEvent(() -> {
             final String info = NativeBridge.probeVulkanCaps();
             runOnUiThread(() -> new AlertDialog.Builder(this)
-                    .setTitle(Strings.t("Vulkan & Compute Hardware (v4.1.0)", "عتاد Vulkan والحوسبة (v4.1.0)"))
+                    .setTitle(Strings.t("Vulkan & Compute Hardware (v4.3.0)", "عتاد Vulkan والحوسبة (v4.3.0)"))
                     .setMessage(info + "\n\n" + Strings.t(
                             "Viewport rasterization stays on OpenGL ES 3.0 for universal stability. All 3 embedded SPIR-V compute kernels (SculptSmooth, PhysicsBurst, RenderVertexAO) execute on Vulkan GPU compute when available, with automatic multi-core Rust CPU fallback.",
                             "يبقى تصيير المشهد على OpenGL ES 3.0 لأقصى استقرار. تعمل الآن جميع نوى SPIR-V الثلاث (التنعيم، الفيزياء، و AO) عبر Vulkan GPU Compute عند توفره، مع تراجع تلقائي لخيوط Rust على المعالج."))
@@ -5185,7 +5207,7 @@ public class MainActivity extends Activity {
         glView.queueEvent(() -> {
             final String report = NativeBridge.runComputeBenchmark();
             runOnUiThread(() -> new AlertDialog.Builder(this)
-                    .setTitle(Strings.t("Compute Benchmark (v4.1.0)", "نتيجة قياس السرعة (v4.1.0)"))
+                    .setTitle(Strings.t("Compute Benchmark (v4.3.0)", "نتيجة قياس السرعة (v4.3.0)"))
                     .setMessage(report)
                     .setPositiveButton(Strings.close(), null)
                     .show());
