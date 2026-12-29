@@ -161,7 +161,7 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_onSurfaceCreated(
         match Renderer::new() {
             Ok(r) => {
                 app.renderer = Some(r);
-                log_info("Rust Renderer v3.0.0 ready");
+                log_info("Rust Renderer v3.0.1 ready");
             }
             Err(e) => {
                 log_error(&format!("Renderer init error: {e}"));

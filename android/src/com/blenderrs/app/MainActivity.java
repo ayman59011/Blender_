@@ -402,7 +402,7 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT
         ));
 
-        // 8. Home / Welcome screen overlay (v3.0.0)
+        // 8. Home / Welcome screen overlay (v3.0.1)
         homeScreenOverlay = buildHomeScreen();
         applyChromeDir(homeScreenOverlay);
         homeScreenOverlay.setVisibility(View.VISIBLE);
@@ -425,6 +425,7 @@ public class MainActivity extends Activity {
             return insets;
         });
 
+        ensureAppExportFolder();
         setContentView(root);
         applyImmersiveMode();
 
@@ -2198,23 +2199,29 @@ public class MainActivity extends Activity {
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setBackground(roundBox(COL_PANEL, dp(8), COL_PANEL_BORDER));
-        bar.setPadding(dp(10), dp(4), dp(10), dp(4));
+        bar.setPadding(dp(10), dp(3), dp(10), dp(3));
 
         statsText = new TextView(this);
         statsText.setTextColor(COL_TEXT);
-        statsText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        statsText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
         statsText.setTypeface(Typeface.MONOSPACE);
-        bar.addView(statsText, rowLp(1f));
+        statsText.setSingleLine(true);
+        statsText.setMaxLines(1);
+        statsText.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        bar.addView(statsText, rowLp(1.1f));
 
         statusText = new TextView(this);
         statusText.setTextColor(COL_ORANGE);
-        statusText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        statusText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
         statusText.setSingleLine(true);
-        bar.addView(statusText);
+        statusText.setMaxLines(1);
+        statusText.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        statusText.setGravity(Gravity.END);
+        bar.addView(statusText, rowLp(0.9f));
 
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
+                dp(28)
         );
         lp.gravity = Gravity.BOTTOM;
         lp.leftMargin = dp(8);
@@ -3173,23 +3180,13 @@ public class MainActivity extends Activity {
                 new AlertDialog.Builder(this)
                         .setTitle("CPU Path Tracer (320x240 · 4 spp)")
                         .setView(iv)
-                        .setPositiveButton(Strings.shareBtn() + " PNG", (d, w) -> {
-                            try {
-                                File dir = new File(getCacheDir(), "shared_exports");
-                                if (!dir.exists()) dir.mkdirs();
-                                File out = new File(dir, "pathtrace.png");
-                                try (FileOutputStream fos = new FileOutputStream(out)) {
-                                    fos.write(png);
-                                }
-                                Uri uri = Uri.parse("content://" + ShareProvider.AUTHORITY + "/pathtrace.png");
-                                Intent share = new Intent(Intent.ACTION_SEND);
-                                share.setType("image/png");
-                                share.putExtra(Intent.EXTRA_STREAM, uri);
-                                share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                                startActivity(Intent.createChooser(share, "Share Render PNG"));
-                            } catch (Exception e) {
-                                toast("Share error: " + e.getMessage());
-                            }
+                        .setPositiveButton(Strings.t("Save / Share", "حفظ / مشاركة"), (d, w) ->
+                                showSaveOrShareDialog("pathtrace.png", "image/png", png))
+                        .setNeutralButton(Strings.t("Enhance", "تنعيم وتوضيح"), (d, w) -> {
+                            android.graphics.Bitmap sharp = enhanceBitmapDenoiseSharpen(bmp);
+                            java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+                            sharp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, bos);
+                            showSaveOrShareDialog("pathtrace_enhanced.png", "image/png", bos.toByteArray());
                         })
                         .setNegativeButton(Strings.close(), null)
                         .show();
@@ -3216,6 +3213,72 @@ public class MainActivity extends Activity {
         byte[] get();
     }
 
+    private File ensureAppExportFolder() {
+        File dir = getExternalFilesDir("Exports");
+        if (dir == null) dir = new File(getFilesDir(), "Exports");
+        if (!dir.exists()) dir.mkdirs();
+        return dir;
+    }
+
+    private String saveBytesToPhoneStorage(String fileName, String mimeType, byte[] data) throws Exception {
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            android.content.ContentValues cv = new android.content.ContentValues();
+            cv.put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, fileName);
+            cv.put(android.provider.MediaStore.MediaColumns.MIME_TYPE, mimeType);
+            cv.put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS + "/BlenderMobileRS");
+            Uri uri = getContentResolver().insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
+            if (uri != null) {
+                try (java.io.OutputStream os = getContentResolver().openOutputStream(uri)) {
+                    if (os != null) {
+                        os.write(data);
+                        return "Downloads/BlenderMobileRS/" + fileName;
+                    }
+                }
+            }
+        }
+        File out = new File(ensureAppExportFolder(), fileName);
+        try (FileOutputStream fos = new FileOutputStream(out)) {
+            fos.write(data);
+        }
+        return out.getAbsolutePath();
+    }
+
+    private void showSaveOrShareDialog(final String fileName, final String mimeType, final byte[] data) {
+        new AlertDialog.Builder(this)
+                .setTitle(Strings.t("Export Ready: ", "الملف جاهز: ") + fileName)
+                .setMessage(Strings.t(
+                        "Save directly to Downloads/BlenderMobileRS/ on your phone, or share via apps.",
+                        "يمكنك الحفظ مباشرة في ذاكرة الهاتف (Downloads/BlenderMobileRS) أو المشاركة عبر التطبيقات."))
+                .setPositiveButton(Strings.t("Save to Phone", "حفظ في الهاتف"), (d, w) -> {
+                    try {
+                        String path = saveBytesToPhoneStorage(fileName, mimeType, data);
+                        toast(Strings.t("Saved: ", "تم الحفظ: ") + path);
+                    } catch (Exception e) {
+                        showErrorDialog("Save Error", e.getMessage());
+                    }
+                })
+                .setNeutralButton(Strings.t("Share", "مشاركة"), (d, w) -> {
+                    try {
+                        File dir = new File(getCacheDir(), "shared_exports");
+                        if (!dir.exists()) dir.mkdirs();
+                        File out = new File(dir, fileName);
+                        try (FileOutputStream fos = new FileOutputStream(out)) {
+                            fos.write(data);
+                        }
+                        Uri uri = Uri.parse("content://" + ShareProvider.AUTHORITY + "/" + fileName);
+                        Intent share = new Intent(Intent.ACTION_SEND);
+                        share.setType(mimeType);
+                        share.putExtra(Intent.EXTRA_STREAM, uri);
+                        share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        startActivity(Intent.createChooser(share, "Share " + fileName));
+                    } catch (Exception e) {
+                        showErrorDialog("Share Error", e.getMessage());
+                    }
+                })
+                .setNegativeButton(Strings.cancel(), null)
+                .show();
+    }
+
     private void shareGeneratedFile(final String fileName, final String mimeType, final BytesSupplier supplier) {
         toast("Generating " + fileName + "...");
         new Thread(() -> {
@@ -3225,22 +3288,7 @@ public class MainActivity extends Activity {
                     showErrorDialog("Export", "Generated file was empty: " + fileName);
                     return;
                 }
-                try {
-                    File dir = new File(getCacheDir(), "shared_exports");
-                    if (!dir.exists()) dir.mkdirs();
-                    File out = new File(dir, fileName);
-                    try (FileOutputStream fos = new FileOutputStream(out)) {
-                        fos.write(data);
-                    }
-                    Uri uri = Uri.parse("content://" + ShareProvider.AUTHORITY + "/" + fileName);
-                    Intent share = new Intent(Intent.ACTION_SEND);
-                    share.setType(mimeType);
-                    share.putExtra(Intent.EXTRA_STREAM, uri);
-                    share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                    startActivity(Intent.createChooser(share, "Share " + fileName));
-                } catch (Exception e) {
-                    showErrorDialog("Share", e.getMessage());
-                }
+                showSaveOrShareDialog(fileName, mimeType, data);
             });
         }).start();
     }
@@ -3253,14 +3301,8 @@ public class MainActivity extends Activity {
                 if (!dir.exists()) dir.mkdirs();
                 File out = new File(dir, "animation.mp4");
                 Mp4Exporter.encodeAnimationToMp4(out, 256, 192, Math.max(12, curAnimFps), 12, 2);
-                runOnUiThread(() -> {
-                    Uri uri = Uri.parse("content://" + ShareProvider.AUTHORITY + "/animation.mp4");
-                    Intent share = new Intent(Intent.ACTION_SEND);
-                    share.setType("video/mp4");
-                    share.putExtra(Intent.EXTRA_STREAM, uri);
-                    share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                    startActivity(Intent.createChooser(share, "Share MP4 Animation"));
-                });
+                final byte[] mp4Bytes = readAllBytes(out);
+                runOnUiThread(() -> showSaveOrShareDialog("animation.mp4", "video/mp4", mp4Bytes));
             } catch (Exception e) {
                 runOnUiThread(() -> showErrorDialog("MP4 Export", String.valueOf(e.getMessage())));
             }
@@ -4518,7 +4560,7 @@ public class MainActivity extends Activity {
         card.addView(title);
 
         TextView sub = new TextView(this);
-        sub.setText(Strings.t("Pure Rust 3D Editor · v3.0.0", "محرر ثلاثي الأبعاد بـ Rust · v3.0.0"));
+        sub.setText(Strings.t("Pure Rust 3D Editor · v3.0.1", "محرر ثلاثي الأبعاد بـ Rust · v3.0.1"));
         sub.setTextColor(COL_MUTED);
         sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         sub.setPadding(0, dp(4), 0, dp(18));
@@ -4743,7 +4785,7 @@ public class MainActivity extends Activity {
         };
         toast(Strings.t("Rendering Split View...", "جاري تصيير المنظور الثانوي..."));
         new Thread(() -> {
-            final byte[] png = NativeBridge.renderSplitViewPng(preset, 280, 200);
+            final byte[] png = NativeBridge.renderSplitViewPng(preset, 384, 272);
             runOnUiThread(() -> {
                 if (png == null || png.length < 24) {
                     toast("Split View failed");
@@ -4754,10 +4796,12 @@ public class MainActivity extends Activity {
                 iv.setAdjustViewBounds(true);
                 iv.setImageBitmap(bmp);
                 iv.setPadding(dp(6), dp(6), dp(6), dp(6));
+                final android.graphics.Bitmap[] curBmp = new android.graphics.Bitmap[]{bmp};
                 new AlertDialog.Builder(this)
-                        .setTitle("Split View — " + views[Math.max(0, Math.min(3, preset))])
+                        .setTitle("Split View (4 spp) — " + views[Math.max(0, Math.min(3, preset))])
                         .setView(iv)
                         .setPositiveButton(Strings.t("Next Angle", "الزاوية التالية"), (d, w) -> showSplitViewDialog((preset + 1) % 4))
+                        .setNeutralButton(Strings.t("Save PNG", "حفظ PNG"), (d, w) -> showSaveOrShareDialog("split_view.png", "image/png", png))
                         .setNegativeButton(Strings.close(), null)
                         .show();
             });
@@ -4816,7 +4860,7 @@ public class MainActivity extends Activity {
         box.addView(undoRow);
 
         new AlertDialog.Builder(this)
-                .setTitle(Strings.t("Settings (v3.0.0)", "الإعدادات (v3.0.0)"))
+                .setTitle(Strings.t("Settings (v3.0.1)", "الإعدادات (v3.0.1)"))
                 .setView(box)
                 .setPositiveButton(Strings.t("AR / EN", "تبديل اللغة"), (d, w) -> {
                     Strings.toggle(this);
@@ -4830,7 +4874,7 @@ public class MainActivity extends Activity {
         glView.queueEvent(() -> {
             final String info = NativeBridge.probeVulkanCaps();
             runOnUiThread(() -> new AlertDialog.Builder(this)
-                    .setTitle(Strings.t("Vulkan & Compute Hardware (v3.0.0)", "عتاد Vulkan والحوسبة (v3.0.0)"))
+                    .setTitle(Strings.t("Vulkan & Compute Hardware (v3.0.1)", "عتاد Vulkan والحوسبة (v3.0.1)"))
                     .setMessage(info + "\n\n" + Strings.t(
                             "Viewport rasterization stays on OpenGL ES 3.0 for universal stability. Parallel Compute Kernels run via multi-core Rust threads today.",
                             "يبقى تصيير المشهد على OpenGL ES 3.0 لأقصى استقرار، بينما تعمل نوى الحوسبة المتوازية عبر خيوط Rust متعددة الأنوية."))
@@ -4839,6 +4883,44 @@ public class MainActivity extends Activity {
                     .setNegativeButton(Strings.close(), null)
                     .show());
         });
+    }
+
+    private android.graphics.Bitmap enhanceBitmapDenoiseSharpen(android.graphics.Bitmap src) {
+        int w = src.getWidth(), h = src.getHeight();
+        int[] px = new int[w * h];
+        int[] out = new int[w * h];
+        src.getPixels(px, 0, w, 0, 0, w, h);
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+                int c = px[y * w + x];
+                if (x == 0 || y == 0 || x == w - 1 || y == h - 1) {
+                    out[y * w + x] = c;
+                    continue;
+                }
+                int a = (c >>> 24) & 0xFF;
+                int cr = (c >>> 16) & 0xFF, cg = (c >>> 8) & 0xFF, cb = c & 0xFF;
+                float sr = 0f, sg = 0f, sb = 0f, sw = 0f;
+                for (int dy = -1; dy <= 1; dy++) {
+                    for (int dx = -1; dx <= 1; dx++) {
+                        int n = px[(y + dy) * w + (x + dx)];
+                        int nr = (n >>> 16) & 0xFF, ng = (n >>> 8) & 0xFF, nb = n & 0xFF;
+                        float d2 = (nr - cr) * (nr - cr) + (ng - cg) * (ng - cg) + (nb - cb) * (nb - cb);
+                        float wt = (float) Math.exp(-d2 / 1400.0);
+                        sr += nr * wt;
+                        sg += ng * wt;
+                        sb += nb * wt;
+                        sw += wt;
+                    }
+                }
+                float dr = sr / sw, dg = sg / sw, db = sb / sw;
+                // Gentle unsharp clarity boost while keeping flat areas smooth
+                int rr = Math.max(0, Math.min(255, Math.round(dr + (cr - dr) * 1.15f)));
+                int rg = Math.max(0, Math.min(255, Math.round(dg + (cg - dg) * 1.15f)));
+                int rb = Math.max(0, Math.min(255, Math.round(db + (cb - db) * 1.15f)));
+                out[y * w + x] = (a << 24) | (rr << 16) | (rg << 8) | rb;
+            }
+        }
+        return android.graphics.Bitmap.createBitmap(out, w, h, android.graphics.Bitmap.Config.ARGB_8888);
     }
 
     private interface IntCallback {

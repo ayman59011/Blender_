@@ -286,24 +286,40 @@ pub fn composite_to_png(
     let hi = h as usize;
     let mut buf = hdr.to_vec();
 
-    // 1. Optional 3x3 smoothing denoise
+    // 1. Edge-preserving bilateral-lite denoise + gentle unsharp clarity
     if cfg.denoise > 0.02 {
         let amt = cfg.denoise.clamp(0.0, 1.0);
         let src = buf.clone();
         for y in 1..hi.saturating_sub(1) {
             for x in 1..wi.saturating_sub(1) {
-                let mut avg = [0.0f32; 3];
+                let center = src[y * wi + x];
+                let mut acc = [0.0f32; 3];
+                let mut wsum = 0.0f32;
                 for dy in -1i32..=1 {
                     for dx in -1i32..=1 {
                         let c = src[(y as i32 + dy) as usize * wi + (x as i32 + dx) as usize];
-                        for k in 0..3 {
-                            avg[k] += c[k];
-                        }
+                        let dr = c[0] - center[0];
+                        let dg = c[1] - center[1];
+                        let db = c[2] - center[2];
+                        let dist2 = dr * dr + dg * dg + db * db;
+                        let w_sp = if dx == 0 && dy == 0 { 1.5 } else { 1.0 };
+                        let w_col = (-dist2 * 6.0).exp();
+                        let w = w_sp * w_col;
+                        acc[0] += c[0] * w;
+                        acc[1] += c[1] * w;
+                        acc[2] += c[2] * w;
+                        wsum += w;
                     }
                 }
-                let p = &mut buf[y * wi + x];
-                for k in 0..3 {
-                    p[k] = p[k] * (1.0 - amt * 0.65) + (avg[k] / 9.0) * (amt * 0.65);
+                if wsum > 1e-6 {
+                    let p = &mut buf[y * wi + x];
+                    for k in 0..3 {
+                        let denoised = acc[k] / wsum;
+                        let blended = center[k] * (1.0 - amt * 0.85) + denoised * (amt * 0.85);
+                        // Unsharp clarity boost preserves crisp object edges
+                        let detail = center[k] - denoised;
+                        p[k] = (blended + detail * (0.28 * amt)).max(0.0);
+                    }
                 }
             }
         }

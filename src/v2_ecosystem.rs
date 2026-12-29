@@ -438,8 +438,10 @@ impl Engine {
             transparent_bg: false,
         };
         let sun = Vec3::new(0.55, 0.82, 0.50).normalized();
-        let (hdr, alpha) = crate::render_bridge::render_path_trace(&objs, &cam, w, h, 1, sun);
-        crate::render_bridge::composite_to_png(&hdr, &alpha, w, h, &self.compositor)
+        let (hdr, alpha) = crate::render_bridge::render_path_trace(&objs, &cam, w, h, 4, sun);
+        let mut clean_cfg = self.compositor.clone();
+        clean_cfg.denoise = clean_cfg.denoise.max(0.65);
+        crate::render_bridge::composite_to_png(&hdr, &alpha, w, h, &clean_cfg)
     }
 
     // =================================================================

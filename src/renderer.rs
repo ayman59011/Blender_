@@ -2224,7 +2224,7 @@ impl Renderer {
                 glCullFace(GL_FRONT);
                 glUseProgram(self.shadow_prog.id);
                 for obj in &engine.scene.objects {
-                    if !engine.scene.is_object_effectively_visible(obj) || obj.light.is_some() {
+                    if !engine.scene.is_object_effectively_visible(obj) || obj.light.is_some() || engine.rig.cameras.contains_key(&obj.id) {
                         continue;
                     }
                     let key = Arc::as_ptr(&obj.mesh) as usize;
@@ -2374,7 +2374,10 @@ impl Renderer {
                 }
 
                 for obj in &engine.scene.objects {
-                    if !engine.scene.is_object_effectively_visible(obj) {
+                    if !engine.scene.is_object_effectively_visible(obj)
+                        || (engine.rig.cam_view && engine.rig.active_cam == Some(obj.id))
+                        || engine.rig.cameras.contains_key(&obj.id)
+                    {
                         continue;
                     }
                     let model = engine.scene.world_matrix(obj.id);
@@ -2590,7 +2593,9 @@ impl Renderer {
                 glUniform1f(self.outline_prog.u_thickness, 0.0);
                 glLineWidth(1.5);
                 for obj in &engine.scene.objects {
-                    if !engine.scene.is_object_effectively_visible(obj) {
+                    if !engine.scene.is_object_effectively_visible(obj)
+                        || engine.rig.cameras.contains_key(&obj.id)
+                    {
                         continue;
                     }
                     let key = Arc::as_ptr(&obj.mesh) as usize;
