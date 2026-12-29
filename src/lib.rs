@@ -1700,4 +1700,22 @@ mod tests {
         assert!(zip.len() > 100);
         assert_eq!(&zip[0..4], &[0x50, 0x4b, 0x03, 0x04], "valid ZIP header");
     }
+
+    #[test]
+    fn test_v52_v53_pbr_maps_zip_and_aov_passes() {
+        use crate::engine::Engine;
+        use crate::export_v21_v22::export_baked_pbr_maps_zip;
+
+        let eng = Engine::default();
+        // 1. v5.2 Multi-channel PBR Maps ZIP (albedo, roughness, metallic, ao)
+        let maps = export_baked_pbr_maps_zip(&eng, 64);
+        assert!(maps.len() > 200);
+        assert_eq!(&maps[0..4], &[0x50, 0x4b, 0x03, 0x04], "valid ZIP header");
+
+        // 2. v5.3 AOV Passes (Depth=0, Normal=1, AO=2)
+        for pass in 0..=2 {
+            let png = eng.render_aov_png(pass, 64, 64);
+            assert_eq!(&png[0..8], &[137, 80, 78, 71, 13, 10, 26, 10], "pass {pass} valid PNG");
+        }
+    }
 }

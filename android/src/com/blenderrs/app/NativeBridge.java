@@ -268,6 +268,10 @@ public final class NativeBridge {
     public static native String runGeoNodesPreset(int preset);
     public static native byte[] exportPbrBundleZip();
 
+    // v5.2.0 & v5.3.0: Multi-channel PBR Maps ZIP & Path Tracer AOV Passes
+    public static native byte[] exportBakedPbrMapsZip(int size);
+    public static native byte[] renderAovPng(int pass, int width, int height);
+
     public static native void undo();
     public static native void redo();
     public static native void onTrimMemory(int level);

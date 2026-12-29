@@ -1608,6 +1608,19 @@ public class MainActivity extends Activity {
 
         paintSection.addView(buttonGrid(Strings.bakeModes(), 3, idx ->
                 runResultAndSync(() -> NativeBridge.bakeTexture(idx, 128)), 0xFF3E2E4A));
+
+        TextView bakeZipBtn = fullWidthButton(
+                Strings.t("Bake PBR Maps ZIP (256px · v5.2)", "خَبز خرائط PBR مضغوطة ZIP (v5.2)"),
+                0xFF2D4652, COL_CYAN);
+        bakeZipBtn.setOnClickListener(v -> {
+            toast(Strings.t("Baking PBR Maps ZIP...", "جارٍ خَبز خرائط PBR..."));
+            glView.queueEvent(() -> {
+                final byte[] zip = NativeBridge.exportBakedPbrMapsZip(256);
+                runOnUiThread(() -> showSaveOrShareDialog("baked_pbr_maps.zip", "application/zip", zip));
+            });
+        });
+        paintSection.addView(bakeZipBtn);
+
         content.addView(paintSection);
 
         // --- PHASE 9 (v1.0): PBR, PROCEDURAL, SLOTS & TEXTURES ---
@@ -2272,6 +2285,40 @@ public class MainActivity extends Activity {
             });
         });
         renderBridgeSection.addView(pbrZipBtn);
+
+        renderBridgeSection.addView(smallLabel(Strings.t("AOV Passes (v5.3)", "تمريرات AOV (v5.3)")));
+        String[] aovNames = {
+                Strings.t("Depth", "العمق"),
+                Strings.t("Normal", "الاتجاهات"),
+                Strings.t("AO Mask", "قناع AO")
+        };
+        renderBridgeSection.addView(buttonGrid(aovNames, 3, idx -> {
+            final int pass = idx;
+            final String label = aovNames[idx];
+            toast(Strings.t("Rendering AOV: ", "جارٍ تصيير: ") + label);
+            new Thread(() -> {
+                final byte[] png = NativeBridge.renderAovPng(pass, 384, 272);
+                runOnUiThread(() -> {
+                    if (png == null || png.length < 24) {
+                        showErrorDialog("AOV", "Render returned empty image.");
+                        return;
+                    }
+                    android.graphics.Bitmap bmp = android.graphics.BitmapFactory.decodeByteArray(png, 0, png.length);
+                    android.widget.ImageView iv = new android.widget.ImageView(this);
+                    iv.setAdjustViewBounds(true);
+                    iv.setImageBitmap(bmp);
+                    iv.setPadding(dp(8), dp(8), dp(8), dp(8));
+                    String fname = pass == 0 ? "aov_depth.png" : (pass == 1 ? "aov_normal.png" : "aov_ao.png");
+                    new AlertDialog.Builder(this)
+                            .setTitle("AOV: " + label + " (384x272)")
+                            .setView(iv)
+                            .setPositiveButton(Strings.t("Save / Share", "حفظ / مشاركة"), (d, w) ->
+                                    showSaveOrShareDialog(fname, "image/png", png))
+                            .setNegativeButton(Strings.close(), null)
+                            .show();
+                });
+            }).start();
+        }, 0xFF284252));
 
         wsRenderBridge = renderBridgeSection;
         content.addView(renderBridgeSection);
@@ -4938,7 +4985,7 @@ public class MainActivity extends Activity {
         card.addView(title);
 
         TextView sub = new TextView(this);
-        sub.setText(Strings.t("Pure Rust 3D Editor · v5.1.0", "محرر ثلاثي الأبعاد بـ Rust · v5.1.0"));
+        sub.setText(Strings.t("Pure Rust 3D Editor · v5.3.0", "محرر ثلاثي الأبعاد بـ Rust · v5.3.0"));
         sub.setTextColor(COL_MUTED);
         sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         sub.setPadding(0, dp(4), 0, dp(18));
@@ -5259,7 +5306,7 @@ public class MainActivity extends Activity {
         box.addView(themeRow);
 
         new AlertDialog.Builder(this)
-                .setTitle(Strings.t("Settings (v5.1.0)", "الإعدادات (v5.1.0)"))
+                .setTitle(Strings.t("Settings (v5.3.0)", "الإعدادات (v5.3.0)"))
                 .setView(box)
                 .setPositiveButton(Strings.t("AR / EN", "تبديل اللغة"), (d, w) -> {
                     Strings.toggle(this);
@@ -5285,7 +5332,7 @@ public class MainActivity extends Activity {
         glView.queueEvent(() -> {
             final String info = NativeBridge.probeVulkanCaps();
             runOnUiThread(() -> new AlertDialog.Builder(this)
-                    .setTitle(Strings.t("Vulkan & Compute Hardware (v5.1.0)", "عتاد Vulkan والحوسبة (v5.1.0)"))
+                    .setTitle(Strings.t("Vulkan & Compute Hardware (v5.3.0)", "عتاد Vulkan والحوسبة (v5.3.0)"))
                     .setMessage(info + "\n\n" + Strings.t(
                             "Viewport rasterization stays on OpenGL ES 3.0 for universal stability. All 3 embedded SPIR-V compute kernels (SculptSmooth, PhysicsBurst, RenderVertexAO) execute on Vulkan GPU compute when available, with automatic multi-core Rust CPU fallback.",
                             "يبقى تصيير المشهد على OpenGL ES 3.0 لأقصى استقرار. تعمل الآن جميع نوى SPIR-V الثلاث (التنعيم، الفيزياء، و AO) عبر Vulkan GPU Compute عند توفره، مع تراجع تلقائي لخيوط Rust على المعالج."))
@@ -5301,7 +5348,7 @@ public class MainActivity extends Activity {
         glView.queueEvent(() -> {
             final String report = NativeBridge.runComputeBenchmark();
             runOnUiThread(() -> new AlertDialog.Builder(this)
-                    .setTitle(Strings.t("Compute Benchmark (v5.1.0)", "نتيجة قياس السرعة (v5.1.0)"))
+                    .setTitle(Strings.t("Compute Benchmark (v5.3.0)", "نتيجة قياس السرعة (v5.3.0)"))
                     .setMessage(report)
                     .setPositiveButton(Strings.close(), null)
                     .show());

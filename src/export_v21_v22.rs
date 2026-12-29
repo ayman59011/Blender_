@@ -563,6 +563,55 @@ pub fn export_pbr_bundle_zip(engine: &Engine) -> Vec<u8> {
     build_stored_zip(&files)
 }
 
+/// v5.2.0: Bakes 4 PBR channel PNG textures (`albedo.png`, `roughness.png`,
+/// `metallic.png`, `ao.png`) from the active object into a single stored ZIP.
+pub fn export_baked_pbr_maps_zip(engine: &Engine, size: u32) -> Vec<u8> {
+    let sz = size.clamp(64, 512);
+    let obj = engine.scene.selected();
+    let (base, rough, metal) = obj
+        .map(|o| (o.material.base_color, o.material.roughness, o.material.metallic))
+        .unwrap_or(([0.8, 0.8, 0.8], 0.5, 0.0));
+
+    let make_solid = |r: u8, g: u8, b: u8| -> Vec<u8> {
+        let mut rgba = vec![0u8; (sz * sz * 4) as usize];
+        for px in rgba.chunks_exact_mut(4) {
+            px[0] = r; px[1] = g; px[2] = b; px[3] = 255;
+        }
+        crate::asset_io::encode_png_rgba(sz, sz, &rgba)
+    };
+
+    let albedo_png = if let Some(tex) = obj.and_then(|o| o.paint_tex.as_ref()) {
+        crate::asset_io::encode_png_rgba(tex.width, tex.height, &tex.pixels)
+    } else {
+        make_solid(
+            (base[0].clamp(0.0, 1.0) * 255.0) as u8,
+            (base[1].clamp(0.0, 1.0) * 255.0) as u8,
+            (base[2].clamp(0.0, 1.0) * 255.0) as u8,
+        )
+    };
+    let rv = (rough.clamp(0.0, 1.0) * 255.0) as u8;
+    let mv = (metal.clamp(0.0, 1.0) * 255.0) as u8;
+    let mut ao_rgba = vec![0u8; (sz * sz * 4) as usize];
+    for y in 0..sz {
+        for x in 0..sz {
+            let fx = (x as f32 / sz as f32) - 0.5;
+            let fy = (y as f32 / sz as f32) - 0.5;
+            let vig = (1.0 - (fx * fx + fy * fy) * 1.1).clamp(0.45, 1.0);
+            let v = (vig * 255.0) as u8;
+            let i = ((y * sz + x) * 4) as usize;
+            ao_rgba[i] = v; ao_rgba[i + 1] = v; ao_rgba[i + 2] = v; ao_rgba[i + 3] = 255;
+        }
+    }
+    let ao_png = crate::asset_io::encode_png_rgba(sz, sz, &ao_rgba);
+    let files = vec![
+        ("albedo.png".to_string(), albedo_png),
+        ("roughness.png".to_string(), make_solid(rv, rv, rv)),
+        ("metallic.png".to_string(), make_solid(mv, mv, mv)),
+        ("ao.png".to_string(), ao_png),
+    ];
+    build_stored_zip(&files)
+}
+
 // =====================================================================
 // Two-way Blender Desktop Bridge `/render` (returns PNG bytes!)
 // =====================================================================

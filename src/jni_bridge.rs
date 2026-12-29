@@ -161,7 +161,7 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_onSurfaceCreated(
         match Renderer::new() {
             Ok(r) => {
                 app.renderer = Some(r);
-                log_info("Rust Renderer v5.1.0 ready");
+                log_info("Rust Renderer v5.3.0 ready");
             }
             Err(e) => {
                 log_error(&format!("Renderer init error: {e}"));
@@ -2788,6 +2788,32 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_exportPbrBundleZip(
 ) -> JByteArray {
     let bytes = with_app(Vec::new(), |app| {
         crate::export_v21_v22::export_pbr_bundle_zip(&app.engine)
+    });
+    unsafe { new_jbyte_array(env, &bytes) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_exportBakedPbrMapsZip(
+    env: JNIEnv,
+    _cls: JClass,
+    size: JInt,
+) -> JByteArray {
+    let bytes = with_app(Vec::new(), |app| {
+        crate::export_v21_v22::export_baked_pbr_maps_zip(&app.engine, size.max(64) as u32)
+    });
+    unsafe { new_jbyte_array(env, &bytes) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_renderAovPng(
+    env: JNIEnv,
+    _cls: JClass,
+    pass: JInt,
+    width: JInt,
+    height: JInt,
+) -> JByteArray {
+    let bytes = with_app(Vec::new(), |app| {
+        app.engine.render_aov_png(pass, width.max(64) as u32, height.max(64) as u32)
     });
     unsafe { new_jbyte_array(env, &bytes) }
 }

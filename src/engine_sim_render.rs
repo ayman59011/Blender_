@@ -504,6 +504,43 @@ impl Engine {
         composite_to_png(&hdr, &alpha, w, h, &self.compositor)
     }
 
+    /// v5.3.0: Renders an AOV pass PNG (`0 = Depth`, `1 = Normal`, `2 = AO Mask`).
+    pub fn render_aov_png(&self, pass: i32, w: u32, h: u32) -> Vec<u8> {
+        let mut objs = Vec::new();
+        for o in &self.scene.objects {
+            if !o.visible || self.rig.cameras.contains_key(&o.id) {
+                continue;
+            }
+            let model = self.scene.world_matrix(o.id);
+            let Some(inv_model) = model.inverse() else { continue };
+            let mesh = (*o.mesh).clone();
+            if mesh.indices.len() < 3 {
+                continue;
+            }
+            let bvh = Bvh::build(&mesh);
+            objs.push(PtObject {
+                mesh,
+                bvh,
+                model,
+                inv_model,
+                color: o.material.base_color,
+                metallic: o.material.metallic,
+                roughness: o.material.roughness,
+                emission: [0.0; 3],
+            });
+        }
+        let cam = PtCamera {
+            eye: self.camera.eye(),
+            fwd: self.camera.forward(),
+            right: self.camera.right(),
+            up: self.camera.up(),
+            tan_half_fov: (self.camera.fovy_deg.to_radians() * 0.5).tan(),
+            aspect: (w.max(1) as f32 / h.max(1) as f32).max(0.1),
+            transparent_bg: false,
+        };
+        crate::render_bridge::render_aov_png(&objs, &cam, w, h, pass)
+    }
+
     pub fn send_to_desktop_bridge(&self, host_port: &str, as_brs: bool) -> Result<String, String> {
         if as_brs {
             let data = project_brs::save_project(self);

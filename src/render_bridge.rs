@@ -381,6 +381,63 @@ pub fn composite_to_png(
     encode_png_rgba(w, h, &rgba)
 }
 
+/// v5.3.0: Renders technical AOV passes from the BVH scene:
+/// `0 = Depth`, `1 = World Normal`, `2 = AO / Facing Mask`.
+pub fn render_aov_png(objs: &[PtObject], cam: &PtCamera, w: u32, h: u32, pass: i32) -> Vec<u8> {
+    let w = w.clamp(64, 1024);
+    let h = h.clamp(64, 1024);
+    let mut rgba = vec![0u8; (w * h * 4) as usize];
+    for y in 0..h {
+        for x in 0..w {
+            let ndc_x = ((x as f32 + 0.5) / w as f32) * 2.0 - 1.0;
+            let ndc_y = 1.0 - ((y as f32 + 0.5) / h as f32) * 2.0;
+            let dir = (cam.fwd
+                + cam.right * (ndc_x * cam.tan_half_fov * cam.aspect)
+                + cam.up * (ndc_y * cam.tan_half_fov))
+                .normalized();
+            let ray = Ray::new(cam.eye, dir);
+            let idx = ((y * w + x) * 4) as usize;
+            if let Some(hit) = trace_scene(objs, ray) {
+                match pass {
+                    0 => {
+                        // Linear normalized Depth (closer = brighter)
+                        let d = (1.0 - (hit.t / 24.0)).clamp(0.0, 1.0);
+                        let v = (d * 255.0) as u8;
+                        rgba[idx] = v;
+                        rgba[idx + 1] = v;
+                        rgba[idx + 2] = v;
+                    }
+                    1 => {
+                        // World-space Normal RGB
+                        let n = hit.nrm.normalized_or(Vec3::Y);
+                        rgba[idx] = ((n.x * 0.5 + 0.5).clamp(0.0, 1.0) * 255.0) as u8;
+                        rgba[idx + 1] = ((n.y * 0.5 + 0.5).clamp(0.0, 1.0) * 255.0) as u8;
+                        rgba[idx + 2] = ((n.z * 0.5 + 0.5).clamp(0.0, 1.0) * 255.0) as u8;
+                    }
+                    _ => {
+                        // Fast facing + grazing AO mask
+                        let facing = hit.nrm.dot(-dir).clamp(0.0, 1.0);
+                        let sky_bias = (hit.nrm.y * 0.5 + 0.5).clamp(0.0, 1.0);
+                        let ao = (0.35 + 0.45 * facing + 0.20 * sky_bias).clamp(0.0, 1.0);
+                        let v = (ao * 255.0) as u8;
+                        rgba[idx] = v;
+                        rgba[idx + 1] = v;
+                        rgba[idx + 2] = v;
+                    }
+                }
+                rgba[idx + 3] = 255;
+            } else {
+                // Clean dark background for missed rays
+                rgba[idx] = 16;
+                rgba[idx + 1] = 18;
+                rgba[idx + 2] = 22;
+                rgba[idx + 3] = 255;
+            }
+        }
+    }
+    encode_png_rgba(w, h, &rgba)
+}
+
 /// Sends a `.glb`/`.brs` payload to the optional Blender Desktop Bridge over LAN Wi-Fi
 /// (`http://host:port/sync`) using pure `std::net::TcpStream` (no HTTP crate).
 pub fn bridge_send_scene(addr: &str, path: &str, filename: &str, payload: &[u8]) -> Result<String, String> {
