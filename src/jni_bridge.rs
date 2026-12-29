@@ -161,7 +161,7 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_onSurfaceCreated(
         match Renderer::new() {
             Ok(r) => {
                 app.renderer = Some(r);
-                log_info("Rust Renderer v5.3.0 ready");
+                log_info("Rust Renderer v5.5.0 ready");
             }
             Err(e) => {
                 log_error(&format!("Renderer init error: {e}"));
@@ -2814,6 +2814,28 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_renderAovPng(
 ) -> JByteArray {
     let bytes = with_app(Vec::new(), |app| {
         app.engine.render_aov_png(pass, width.max(64) as u32, height.max(64) as u32)
+    });
+    unsafe { new_jbyte_array(env, &bytes) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_exportUsda(
+    env: JNIEnv,
+    _cls: JClass,
+) -> JString {
+    let usda = with_app(String::new(), |app| {
+        crate::export_v21_v22::export_usda(&app.engine)
+    });
+    unsafe { new_jstring(env, &usda) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_exportBpackZip(
+    env: JNIEnv,
+    _cls: JClass,
+) -> JByteArray {
+    let bytes = with_app(Vec::new(), |app| {
+        crate::export_v21_v22::export_bpack_zip(&app.engine)
     });
     unsafe { new_jbyte_array(env, &bytes) }
 }

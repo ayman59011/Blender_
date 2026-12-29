@@ -2320,6 +2320,28 @@ public class MainActivity extends Activity {
             }).start();
         }, 0xFF284252));
 
+        LinearLayout usdPackRow = new LinearLayout(this);
+        TextView usdaBtn = chipButton(Strings.t("Export .usda (v5.4)", "تصدير .usda (v5.4)"), 0xFF2D4652, COL_CYAN);
+        usdaBtn.setOnClickListener(v -> {
+            toast(Strings.t("Exporting OpenUSD (.usda)...", "جارٍ تصدير OpenUSD..."));
+            glView.queueEvent(() -> {
+                final String usda = NativeBridge.exportUsda();
+                runOnUiThread(() -> showSaveOrShareDialog("scene.usda", "text/plain",
+                        usda.getBytes(StandardCharsets.UTF_8)));
+            });
+        });
+        TextView bpackBtn = chipButton(Strings.t("Export .bpack (v5.5)", "حزمة .bpack (v5.5)"), 0xFF42365A, Color.WHITE);
+        bpackBtn.setOnClickListener(v -> {
+            toast(Strings.t("Packing .bpack...", "جارٍ تجهيز حزمة .bpack..."));
+            glView.queueEvent(() -> {
+                final byte[] pack = NativeBridge.exportBpackZip();
+                runOnUiThread(() -> showSaveOrShareDialog("project.bpack.zip", "application/zip", pack));
+            });
+        });
+        usdPackRow.addView(usdaBtn, rowLp(1f));
+        usdPackRow.addView(bpackBtn, rowLp(1f));
+        renderBridgeSection.addView(usdPackRow);
+
         wsRenderBridge = renderBridgeSection;
         content.addView(renderBridgeSection);
 
@@ -4985,7 +5007,7 @@ public class MainActivity extends Activity {
         card.addView(title);
 
         TextView sub = new TextView(this);
-        sub.setText(Strings.t("Pure Rust 3D Editor · v5.3.0", "محرر ثلاثي الأبعاد بـ Rust · v5.3.0"));
+        sub.setText(Strings.t("Pure Rust 3D Editor · v5.5.0", "محرر ثلاثي الأبعاد بـ Rust · v5.5.0"));
         sub.setTextColor(COL_MUTED);
         sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         sub.setPadding(0, dp(4), 0, dp(18));
@@ -5306,7 +5328,7 @@ public class MainActivity extends Activity {
         box.addView(themeRow);
 
         new AlertDialog.Builder(this)
-                .setTitle(Strings.t("Settings (v5.3.0)", "الإعدادات (v5.3.0)"))
+                .setTitle(Strings.t("Settings (v5.5.0)", "الإعدادات (v5.5.0)"))
                 .setView(box)
                 .setPositiveButton(Strings.t("AR / EN", "تبديل اللغة"), (d, w) -> {
                     Strings.toggle(this);
@@ -5332,7 +5354,7 @@ public class MainActivity extends Activity {
         glView.queueEvent(() -> {
             final String info = NativeBridge.probeVulkanCaps();
             runOnUiThread(() -> new AlertDialog.Builder(this)
-                    .setTitle(Strings.t("Vulkan & Compute Hardware (v5.3.0)", "عتاد Vulkan والحوسبة (v5.3.0)"))
+                    .setTitle(Strings.t("Vulkan & Compute Hardware (v5.5.0)", "عتاد Vulkan والحوسبة (v5.5.0)"))
                     .setMessage(info + "\n\n" + Strings.t(
                             "Viewport rasterization stays on OpenGL ES 3.0 for universal stability. All 3 embedded SPIR-V compute kernels (SculptSmooth, PhysicsBurst, RenderVertexAO) execute on Vulkan GPU compute when available, with automatic multi-core Rust CPU fallback.",
                             "يبقى تصيير المشهد على OpenGL ES 3.0 لأقصى استقرار. تعمل الآن جميع نوى SPIR-V الثلاث (التنعيم، الفيزياء، و AO) عبر Vulkan GPU Compute عند توفره، مع تراجع تلقائي لخيوط Rust على المعالج."))
@@ -5348,7 +5370,7 @@ public class MainActivity extends Activity {
         glView.queueEvent(() -> {
             final String report = NativeBridge.runComputeBenchmark();
             runOnUiThread(() -> new AlertDialog.Builder(this)
-                    .setTitle(Strings.t("Compute Benchmark (v5.3.0)", "نتيجة قياس السرعة (v5.3.0)"))
+                    .setTitle(Strings.t("Compute Benchmark (v5.5.0)", "نتيجة قياس السرعة (v5.5.0)"))
                     .setMessage(report)
                     .setPositiveButton(Strings.close(), null)
                     .show());

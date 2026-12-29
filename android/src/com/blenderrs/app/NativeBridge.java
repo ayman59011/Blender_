@@ -272,6 +272,10 @@ public final class NativeBridge {
     public static native byte[] exportBakedPbrMapsZip(int size);
     public static native byte[] renderAovPng(int pass, int width, int height);
 
+    // v5.4.0 & v5.5.0: OpenUSD (USDA) & .bpack Shareable Package Export
+    public static native String exportUsda();
+    public static native byte[] exportBpackZip();
+
     public static native void undo();
     public static native void redo();
     public static native void onTrimMemory(int level);

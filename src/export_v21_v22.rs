@@ -612,6 +612,103 @@ pub fn export_baked_pbr_maps_zip(engine: &Engine, size: u32) -> Vec<u8> {
     build_stored_zip(&files)
 }
 
+fn usd_ident(name: &str) -> String {
+    let mut s = String::with_capacity(name.len());
+    for (i, ch) in name.chars().enumerate() {
+        if ch.is_ascii_alphanumeric() || ch == '_' {
+            if i == 0 && ch.is_ascii_digit() {
+                s.push('_');
+            }
+            s.push(ch);
+        } else {
+            s.push('_');
+        }
+    }
+    if s.is_empty() { "Prim".to_string() } else { s }
+}
+
+/// v5.4.0: Exports the visible scene as valid ASCII OpenUSD (`.usda`), readable by
+/// Blender Desktop, Houdini, Unreal Engine, and Apple Reality Composer.
+pub fn export_usda(engine: &Engine) -> String {
+    let mut out = String::with_capacity(4096);
+    out.push_str("#usda 1.0\n(\n    defaultPrim = \"Scene\"\n    upAxis = \"Y\"\n    metersPerUnit = 1.0\n    doc = \"Exported by Blender RS v5.5.0\"\n)\n\ndef Xform \"Scene\"\n{\n");
+    for (oi, obj) in engine.scene.objects.iter().enumerate() {
+        if !obj.visible || engine.rig.cameras.contains_key(&obj.id) {
+            continue;
+        }
+        let pname = format!("{}_{}", usd_ident(&obj.name), oi);
+        let p = obj.transform.position;
+        let r = obj.transform.rotation;
+        let sc = obj.transform.scale;
+        let bc = obj.material.base_color;
+        let _ = writeln!(out, "    def Xform \"{pname}\"");
+        out.push_str("    {\n");
+        let _ = writeln!(out, "        double3 xformOp:translate = ({:.5}, {:.5}, {:.5})", p.x, p.y, p.z);
+        let _ = writeln!(
+            out,
+            "        float3 xformOp:rotateXYZ = ({:.3}, {:.3}, {:.3})",
+            r.x.to_degrees(),
+            r.y.to_degrees(),
+            r.z.to_degrees()
+        );
+        let _ = writeln!(out, "        float3 xformOp:scale = ({:.5}, {:.5}, {:.5})", sc.x, sc.y, sc.z);
+        out.push_str("        uniform token[] xformOpOrder = [\"xformOp:translate\", \"xformOp:rotateXYZ\", \"xformOp:scale\"]\n");
+        let _ = writeln!(out, "        def Mesh \"Mesh_{oi}\"");
+        out.push_str("        {\n");
+        out.push_str("            point3f[] points = [");
+        for (vi, v) in obj.mesh.vertices.iter().enumerate() {
+            if vi > 0 { out.push_str(", "); }
+            let _ = write!(out, "({:.4}, {:.4}, {:.4})", v.pos[0], v.pos[1], v.pos[2]);
+        }
+        out.push_str("]\n");
+        let tris = obj.mesh.indices.len() / 3;
+        out.push_str("            int[] faceVertexCounts = [");
+        for ti in 0..tris {
+            if ti > 0 { out.push_str(", "); }
+            out.push('3');
+        }
+        out.push_str("]\n");
+        out.push_str("            int[] faceVertexIndices = [");
+        for (ii, &idx) in obj.mesh.indices.iter().take(tris * 3).enumerate() {
+            if ii > 0 { out.push_str(", "); }
+            let _ = write!(out, "{idx}");
+        }
+        out.push_str("]\n");
+        let _ = writeln!(
+            out,
+            "            color3f[] primvars:displayColor = [({:.3}, {:.3}, {:.3})]",
+            bc[0], bc[1], bc[2]
+        );
+        out.push_str("        }\n");
+        out.push_str("    }\n");
+    }
+    out.push_str("}\n");
+    out
+}
+
+/// v5.5.0: Packages the complete project + GLB + OpenUSD + GLSL shader into a shareable `.bpack` ZIP archive.
+pub fn export_bpack_zip(engine: &Engine) -> Vec<u8> {
+    let brs = crate::project_brs::save_project(engine);
+    let glb = export_animated_skinned_glb(engine);
+    let usda = export_usda(engine);
+    let glsl = engine.shader_graph_glsl();
+    let manifest = format!(
+        "{{\"format\":\"bpack\",\"version\":\"5.5.0\",\"objects\":{},\"bones\":{},\"animations\":{},\"shader\":\"{}\"}}\n",
+        engine.scene.objects.len(),
+        engine.rig.armatures.values().map(|a| a.bones.len()).sum::<usize>(),
+        engine.rig.anim.tracks.len(),
+        engine.shader_graph.name
+    );
+    let files = vec![
+        ("project.brs".to_string(), brs),
+        ("model.glb".to_string(), glb),
+        ("scene.usda".to_string(), usda.into_bytes()),
+        ("shader_es3.frag".to_string(), glsl.into_bytes()),
+        ("manifest.json".to_string(), manifest.into_bytes()),
+    ];
+    build_stored_zip(&files)
+}
+
 // =====================================================================
 // Two-way Blender Desktop Bridge `/render` (returns PNG bytes!)
 // =====================================================================

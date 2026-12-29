@@ -1718,4 +1718,22 @@ mod tests {
             assert_eq!(&png[0..8], &[137, 80, 78, 71, 13, 10, 26, 10], "pass {pass} valid PNG");
         }
     }
+
+    #[test]
+    fn test_v54_v55_usda_and_bpack_export() {
+        use crate::engine::Engine;
+        use crate::export_v21_v22::{export_bpack_zip, export_usda};
+
+        let eng = Engine::default();
+        // 1. v5.4 ASCII OpenUSD (.usda) export
+        let usda = export_usda(&eng);
+        assert!(usda.starts_with("#usda 1.0"), "USDA header");
+        assert!(usda.contains("def Mesh"), "USDA mesh prim");
+        assert!(usda.contains("faceVertexCounts"), "USDA topology");
+
+        // 2. v5.5 Shareable .bpack ZIP bundle
+        let pack = export_bpack_zip(&eng);
+        assert!(pack.len() > 200);
+        assert_eq!(&pack[0..4], &[0x50, 0x4b, 0x03, 0x04], "valid ZIP header");
+    }
 }
