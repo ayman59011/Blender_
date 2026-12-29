@@ -735,9 +735,17 @@ impl Engine {
             }
             ToolMode::Knife => {
                 if self.mode != InteractionMode::Edit {
-                    self.status_message = "Knife works in Edit Mode".to_string();
-                    self.mark_dirty();
-                    return;
+                    if self.scene.selected().is_some() {
+                        if let Err(e) = self.set_mode(InteractionMode::Edit) {
+                            self.status_message = e;
+                            self.mark_dirty();
+                            return;
+                        }
+                    } else {
+                        self.status_message = "Select an object to cut".to_string();
+                        self.mark_dirty();
+                        return;
+                    }
                 }
                 let p0 = pts[0];
                 let p1 = pts[pts.len() - 1];
@@ -754,15 +762,29 @@ impl Engine {
                 let Some(wm_inv) = wm.inverse() else {
                     return;
                 };
-                let plane_origin_w = r0.origin + r0.dir * self.camera.distance;
-                let cut_dir_w = (r1.origin + r1.dir * self.camera.distance) - plane_origin_w;
+                // Use the active object's projected world center depth instead of raw camera distance
+                let obj_center_w = self
+                    .edit_bmesh
+                    .as_ref()
+                    .map(|bm| wm.transform_point(bm.to_mesh().bounds().center()))
+                    .unwrap_or(self.camera.target);
+                let depth = (obj_center_w - r0.origin).dot(r0.dir).max(0.5);
+                let plane_origin_w = r0.origin + r0.dir * depth;
+                let cut_dir_w = (r1.origin + r1.dir * depth) - plane_origin_w;
                 let normal_w = r0.dir.cross(cut_dir_w).normalized_or(self.camera.right());
                 let local_origin = wm_inv.transform_point(plane_origin_w);
                 let local_normal = wm_inv.transform_vector(normal_w).normalized_or(Vec3::X);
 
                 self.scene.push_undo();
                 let res = if let Some(ref mut bm) = self.edit_bmesh {
-                    bm.knife_cut_plane(local_origin, local_normal)
+                    match bm.knife_cut_plane(local_origin, local_normal) {
+                        Ok(c) => Ok(c),
+                        Err(_) => {
+                            // Fallback: cut straight through the object center along the drag normal
+                            let local_center = wm_inv.transform_point(obj_center_w);
+                            bm.knife_cut_plane(local_center, local_normal)
+                        }
+                    }
                 } else {
                     Err("No active BMesh".to_string())
                 };
@@ -772,7 +794,7 @@ impl Engine {
                         self.edit_sel_edges.clear();
                         self.edit_sel_faces.clear();
                         self.edit_sel_verts.clear();
-                        self.status_message = format!("Knife cut: {cuts} edge(s) split");
+                        self.status_message = format!("Knife cut: {cuts} face(s) split");
                     }
                     Err(e) => {
                         self.status_message = e;
@@ -851,11 +873,34 @@ impl Engine {
                     continue;
                 }
                 let wm = self.scene.world_matrix(obj.id);
-                let center_w = wm.transform_point(obj.mesh.bounds().center());
+                let bb = obj.mesh.bounds();
+                let center_w = wm.transform_point(bb.center());
+                let mut matched = false;
                 if let Some(sp) = self.world_to_screen(center_w) {
                     if inside(sp) {
-                        hit_ids.push(obj.id);
+                        matched = true;
                     }
+                }
+                if !matched && bb.is_valid() {
+                    let xs = [bb.min.x, bb.max.x];
+                    let ys = [bb.min.y, bb.max.y];
+                    let zs = [bb.min.z, bb.max.z];
+                    'corners: for &x in &xs {
+                        for &y in &ys {
+                            for &z in &zs {
+                                let cw = wm.transform_point(Vec3::new(x, y, z));
+                                if let Some(sp) = self.world_to_screen(cw) {
+                                    if inside(sp) {
+                                        matched = true;
+                                        break 'corners;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if matched {
+                    hit_ids.push(obj.id);
                 }
             }
             for id in &hit_ids {

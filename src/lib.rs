@@ -1306,4 +1306,31 @@ mod tests {
         assert_eq!(prof.warning, "OK");
         assert!(eng.state_json(60.0).contains("\"v2\""));
     }
+
+    #[test]
+    fn test_knife_auto_edit_and_box_lasso_corners() {
+        use crate::engine::Engine;
+        use crate::math::Vec2;
+        use crate::scene::{InteractionMode, ToolMode};
+
+        let mut eng = Engine::default();
+        eng.resize(1080.0, 1920.0);
+        let obj_id = eng.scene.objects[0].id;
+        let orig_tris = eng.scene.find(obj_id).unwrap().mesh.indices.len() / 3;
+
+        // 1. Knife cut triggered directly from Object Mode should auto-enter Edit Mode and split faces
+        eng.mode = InteractionMode::Object;
+        eng.tool = ToolMode::Knife;
+        let pts = vec![Vec2::new(260.0, 960.0), Vec2::new(820.0, 960.0)];
+        eng.finish_gesture_tool(ToolMode::Knife, &pts);
+        assert_eq!(eng.mode, InteractionMode::Edit, "Knife should auto-enter Edit Mode");
+        let new_tris = eng.scene.find(obj_id).unwrap().mesh.indices.len() / 3;
+        assert!(new_tris > orig_tris, "Expected Knife cut to increase tris ({new_tris} vs {orig_tris})");
+
+        // 2. Box selection touching any projected corner in Object Mode selects the object
+        eng.set_mode(InteractionMode::Object).unwrap();
+        eng.scene.deselect_all();
+        eng.finish_gesture_tool(ToolMode::BoxSelect, &[Vec2::new(0.0, 0.0), Vec2::new(1080.0, 1920.0)]);
+        assert!(eng.scene.is_selected(obj_id));
+    }
 }

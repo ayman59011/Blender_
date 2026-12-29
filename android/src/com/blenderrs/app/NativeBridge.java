@@ -207,6 +207,7 @@ public final class NativeBridge {
     public static native String runScript(String script);
     public static native String getScriptPreset(int index);
     public static native String spawnAssetPreset(int index);
+    public static native void resetScene();
 
     public static native void undo();
     public static native void redo();

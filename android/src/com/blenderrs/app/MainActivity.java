@@ -156,6 +156,11 @@ public class MainActivity extends Activity {
     private CheckBox shadowOnBox, catcherBox, bloomBox, ssaoBox, fxaaBox;
 
     // v1.3 Rigging & Skinning + v1.4 Animation, Timeline & Cameras
+    private LinearLayout homeScreenOverlay;
+    private View topBarView;
+    private View leftRailView;
+    private View bottomBarView;
+    private int safeTopPx = 0, safeBottomPx = 0;
     private LinearLayout graphOverlayPanel;
     private GraphEditorView graphEditorView;
     private TextView graphToggleBtn;
@@ -334,13 +339,13 @@ public class MainActivity extends Activity {
         ));
 
         // 2. Top toolbar
-        View topBar = buildTopBar();
-        applyChromeDir(topBar);
-        root.addView(topBar);
+        topBarView = buildTopBar();
+        applyChromeDir(topBarView);
+        root.addView(topBarView);
 
         // 3. Left tool rail
-        View leftRail = buildLeftRail();
-        root.addView(leftRail);
+        leftRailView = buildLeftRail();
+        root.addView(leftRailView);
 
         // 4. Live floating HUD pill (drag angle / distance / measurement)
         hudPill = buildHudPill();
@@ -353,14 +358,14 @@ public class MainActivity extends Activity {
         FrameLayout.LayoutParams drawerLp = new FrameLayout.LayoutParams(dp(258), ViewGroup.LayoutParams.MATCH_PARENT);
         drawerLp.gravity = Gravity.END;
         drawerLp.topMargin = dp(56);
-        drawerLp.bottomMargin = dp(40);
+        drawerLp.bottomMargin = dp(86);
         drawerLp.rightMargin = dp(8);
         root.addView(rightDrawer, drawerLp);
 
         // 6. Bottom telemetry bar
-        View bottomBar = buildBottomBar();
-        applyChromeDir(bottomBar);
-        root.addView(bottomBar);
+        bottomBarView = buildBottomBar();
+        applyChromeDir(bottomBarView);
+        root.addView(bottomBarView);
 
         // 6b. Floating 2D UV Editor window (v0.8)
         uvOverlayPanel = buildUvEditorPanel();
@@ -396,6 +401,29 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
         ));
+
+        // 8. Home / Welcome screen overlay (v2.0.1)
+        homeScreenOverlay = buildHomeScreen();
+        applyChromeDir(homeScreenOverlay);
+        homeScreenOverlay.setVisibility(View.VISIBLE);
+        root.addView(homeScreenOverlay, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+        ));
+
+        // Display Cutout & System Bars safe-area alignment (keeps top bar below front camera)
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
+            int top = insets.getSystemWindowInsetTop();
+            int bot = insets.getSystemWindowInsetBottom();
+            if (android.os.Build.VERSION.SDK_INT >= 28 && insets.getDisplayCutout() != null) {
+                top = Math.max(top, insets.getDisplayCutout().getSafeInsetTop());
+                bot = Math.max(bot, insets.getDisplayCutout().getSafeInsetBottom());
+            }
+            safeTopPx = top;
+            safeBottomPx = bot;
+            applySafeInsets();
+            return insets;
+        });
 
         setContentView(root);
         applyImmersiveMode();
@@ -720,28 +748,15 @@ public class MainActivity extends Activity {
 
         addDivider(row, true);
 
-        TextView saveBrsBtn = chipButton(Strings.saveBrs() + " .brs", 0xFF6B4E1B, 0xFFFFE7C2);
-        saveBrsBtn.setOnClickListener(v -> launchSaveBrs());
-        row.addView(saveBrsBtn);
+        TextView homeBtn = chipButton(Strings.t("Home", "الرئيسية"), 0xFF334A66, 0xFFFFFFFF);
+        homeBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        homeBtn.setOnClickListener(v -> showHomeScreen(true));
+        row.addView(homeBtn);
 
-        TextView openBrsBtn = chipButton(Strings.openBrs() + " .brs", 0xFF4D3B6E, 0xFFFFFFFF);
-        openBrsBtn.setOnClickListener(v -> launchOpenBrs());
-        row.addView(openBrsBtn);
-
-        TextView importBtn = chipButton(Strings.imp(), 0xFF2F486E, 0xFFFFFFFF);
-        importBtn.setOnClickListener(v -> launchImportPicker());
-        row.addView(importBtn);
-
-        TextView exportBtn = chipButton(Strings.exportDialogBtn(), 0xFF2D5944, 0xFFFFFFFF);
-        exportBtn.setOnClickListener(v -> showExportDialog());
-        row.addView(exportBtn);
-
-        TextView langBtn = chipButton(Strings.langChip(), 0xFF3A3F4A, 0xFFFFFFFF);
-        langBtn.setOnClickListener(v -> {
-            Strings.toggle(this);
-            recreate();
-        });
-        row.addView(langBtn);
+        TextView fileBtn = chipButton(Strings.t("File ▾", "ملف ▾"), 0xFF4D3B6E, 0xFFFFE7C2);
+        fileBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        fileBtn.setOnClickListener(v -> showFileMenuDialog());
+        row.addView(fileBtn);
 
         panelToggleBtn = chipButton(Strings.inspector(), COL_ORANGE, 0xFF1A1B1E);
         panelToggleBtn.setTypeface(Typeface.DEFAULT_BOLD);
@@ -893,7 +908,7 @@ public class MainActivity extends Activity {
         LinearLayout outHeader = new LinearLayout(this);
         outHeader.setOrientation(LinearLayout.HORIZONTAL);
         outHeader.setGravity(Gravity.CENTER_VERTICAL);
-        outHeader.addView(sectionHeader(Strings.secOutliner()), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        outHeader.addView(sectionHeader(Strings.secOutliner()), rowLp(1f));
         TextView addColBtn = chipButton(Strings.addCollection(), 0xFF34445B, 0xFFE5F0FF);
         addColBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
         addColBtn.setPadding(dp(7), dp(4), dp(7), dp(4));
@@ -941,7 +956,7 @@ public class MainActivity extends Activity {
                 if (lastStateObj != null) rebuildOutliner(lastStateObj);
             });
             filterBtns[i] = fb;
-            filterRow.addView(fb, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            filterRow.addView(fb, rowLp(1f));
         }
         updateFilterHighlights();
         content.addView(filterRow);
@@ -955,9 +970,9 @@ public class MainActivity extends Activity {
         sNone.setOnClickListener(v -> runAndSync(() -> NativeBridge.selectAllAction(1)));
         TextView sInv = miniButton(Strings.selInv(), 0xFF2B3039, COL_TEXT);
         sInv.setOnClickListener(v -> runAndSync(() -> NativeBridge.selectAllAction(2)));
-        selRow.addView(sAll, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        selRow.addView(sNone, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        selRow.addView(sInv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        selRow.addView(sAll, rowLp(1f));
+        selRow.addView(sNone, rowLp(1f));
+        selRow.addView(sInv, rowLp(1f));
         LinearLayout.LayoutParams srlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         srlp.topMargin = dp(2);
@@ -1105,7 +1120,7 @@ public class MainActivity extends Activity {
             fb.setOnClickListener(v ->
                     runAndSync(() -> NativeBridge.setProportionalEdit(curPropEnabled, curPropRadius, fid)));
             falloffBtns[i] = fb;
-            falloffRow.addView(fb, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            falloffRow.addView(fb, rowLp(1f));
         }
         editModeSection.addView(falloffRow);
         content.addView(editModeSection);
@@ -1179,8 +1194,8 @@ public class MainActivity extends Activity {
         txt3d.setOnClickListener(v -> showText3dDialog());
         TextView lathe = chipButton(Strings.spinLatheBtn(), 0xFF473A2B, 0xFFFFE5C8);
         lathe.setOnClickListener(v -> showSpinLatheDialog());
-        tsRow.addView(txt3d, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        tsRow.addView(lathe, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        tsRow.addView(txt3d, rowLp(1f));
+        tsRow.addView(lathe, rowLp(1f));
         advancedSection.addView(tsRow);
 
         advancedSection.addView(buttonGrid(Strings.procNames(), 3, idx ->
@@ -1227,7 +1242,7 @@ public class MainActivity extends Activity {
                 bb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
                 bb.setOnClickListener(v -> runAndSync(() -> NativeBridge.setSculptBrush(bid)));
                 brushBtns[bid] = bb;
-                br.addView(bb, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                br.addView(bb, rowLp(1f));
             }
             sculptSection.addView(br);
         }
@@ -1278,7 +1293,7 @@ public class MainActivity extends Activity {
                 syncState();
             });
             symBtns[i] = sb;
-            symRow.addView(sb, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            symRow.addView(sb, rowLp(1f));
         }
         sculptSection.addView(symRow);
 
@@ -1387,7 +1402,7 @@ public class MainActivity extends Activity {
             tb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f);
             tb.setOnClickListener(v -> { curPaintTool = tid; pushPaintSettings(); syncState(); });
             paintToolBtns[i] = tb;
-            ptRow.addView(tb, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            ptRow.addView(tb, rowLp(1f));
         }
         paintSection.addView(ptRow);
 
@@ -1400,7 +1415,7 @@ public class MainActivity extends Activity {
             bb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
             bb.setOnClickListener(v -> { curPaintBlend = bid; pushPaintSettings(); syncState(); });
             paintBlendBtns[i] = bb;
-            blRow.addView(bb, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            blRow.addView(bb, rowLp(1f));
         }
         paintSection.addView(blRow);
 
@@ -1413,7 +1428,7 @@ public class MainActivity extends Activity {
             ab.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
             ab.setOnClickListener(v -> { curPaintAlpha = aid; pushPaintSettings(); syncState(); });
             paintAlphaBtns[i] = ab;
-            alRow.addView(ab, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            alRow.addView(ab, rowLp(1f));
         }
         paintSection.addView(alRow);
 
@@ -1487,7 +1502,7 @@ public class MainActivity extends Activity {
                 syncState();
             });
             paintSymBtns[i] = sb;
-            psymRow.addView(sb, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            psymRow.addView(sb, rowLp(1f));
         }
         paintSection.addView(psymRow);
 
@@ -1541,7 +1556,7 @@ public class MainActivity extends Activity {
             TextView pb = miniChip(pNames[i], COL_BTN, COL_TEXT);
             pb.setOnClickListener(v -> { curPbrProc = pk; pushPbrSettings(); syncState(); });
             procBtns[i] = pb;
-            (i < 4 ? procRow1 : procRow2).addView(pb, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            (i < 4 ? procRow1 : procRow2).addView(pb, rowLp(1f));
         }
         pbrSection.addView(procRow1);
         pbrSection.addView(procRow2);
@@ -1553,7 +1568,7 @@ public class MainActivity extends Activity {
             TextView ab = miniChip(aNames[i], COL_BTN, COL_TEXT);
             ab.setOnClickListener(v -> { curPbrAlphaMode = am; pushPbrSettings(); syncState(); });
             alphaModeBtns[i] = ab;
-            alphaRow.addView(ab, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            alphaRow.addView(ab, rowLp(1f));
         }
         pbrSection.addView(alphaRow);
 
@@ -1607,8 +1622,8 @@ public class MainActivity extends Activity {
         baseTexBtn.setOnClickListener(v -> launchImagePicker(REQ_IMPORT_TEX));
         TextView normTexBtn = chipButton(Strings.importNormTex(), 0xFF4A3B6B, Color.WHITE);
         normTexBtn.setOnClickListener(v -> launchImagePicker(REQ_IMPORT_NORM));
-        texPickRow.addView(baseTexBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        texPickRow.addView(normTexBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        texPickRow.addView(baseTexBtn, rowLp(1f));
+        texPickRow.addView(normTexBtn, rowLp(1f));
         pbrSection.addView(texPickRow);
         content.addView(pbrSection);
 
@@ -1655,7 +1670,7 @@ public class MainActivity extends Activity {
             TextView eb = miniChip(eModes[i], COL_BTN, COL_TEXT);
             eb.setOnClickListener(v -> { curEnvMode = em; pushEnvSettings(); syncState(); });
             envModeBtns[i] = eb;
-            envRow.addView(eb, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            envRow.addView(eb, rowLp(1f));
         }
         lightsEnvSection.addView(envRow);
 
@@ -1700,7 +1715,7 @@ public class MainActivity extends Activity {
             TextView rb = miniChip("SH " + sRes[i], COL_BTN, COL_TEXT);
             rb.setOnClickListener(v -> { curShadowRes = res; pushPostProcess(); syncState(); });
             shadowResBtns[i] = rb;
-            sResRow.addView(rb, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            sResRow.addView(rb, rowLp(1f));
         }
         lightsEnvSection.addView(sResRow);
 
@@ -1725,7 +1740,7 @@ public class MainActivity extends Activity {
             TextView tb = miniChip(tModes[i], COL_BTN, COL_TEXT);
             tb.setOnClickListener(v -> { curToneMap = tm; pushPostProcess(); syncState(); });
             toneModeBtns[i] = tb;
-            toneRow.addView(tb, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            toneRow.addView(tb, rowLp(1f));
         }
         lightsEnvSection.addView(toneRow);
 
@@ -1760,9 +1775,9 @@ public class MainActivity extends Activity {
         fxaaBox.setTextColor(COL_TEXT);
         fxaaBox.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.8f);
         fxaaBox.setOnClickListener(v -> { curFxaaOn = fxaaBox.isChecked(); pushPostProcess(); syncState(); });
-        fxRow.addView(bloomBox, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        fxRow.addView(ssaoBox, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        fxRow.addView(fxaaBox, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        fxRow.addView(bloomBox, rowLp(1f));
+        fxRow.addView(ssaoBox, rowLp(1f));
+        fxRow.addView(fxaaBox, rowLp(1f));
         lightsEnvSection.addView(fxRow);
 
         content.addView(lightsEnvSection);
@@ -1776,8 +1791,8 @@ public class MainActivity extends Activity {
         ioExpBtn.setOnClickListener(v -> showExportDialog());
         TextView ioFldBtn = chipButton(Strings.importFolderBtn(), 0xFF2F486E, Color.WHITE);
         ioFldBtn.setOnClickListener(v -> launchFolderImport());
-        ioRow1.addView(ioExpBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        ioRow1.addView(ioFldBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        ioRow1.addView(ioExpBtn, rowLp(1f));
+        ioRow1.addView(ioFldBtn, rowLp(1f));
         assetIoSection.addView(ioRow1);
 
         LinearLayout ioRow2 = new LinearLayout(this);
@@ -1785,8 +1800,8 @@ public class MainActivity extends Activity {
         ioPrintBtn.setOnClickListener(v -> showPrintCheckDialog());
         TextView ioShareBtn = chipButton(Strings.shareBtn() + " GLB", 0xFF423A68, Color.WHITE);
         ioShareBtn.setOnClickListener(v -> exportAndShareOrSave(0, false, true, 1.0f, false, true));
-        ioRow2.addView(ioPrintBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        ioRow2.addView(ioShareBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        ioRow2.addView(ioPrintBtn, rowLp(1f));
+        ioRow2.addView(ioShareBtn, rowLp(1f));
         assetIoSection.addView(ioRow2);
         content.addView(assetIoSection);
 
@@ -1804,9 +1819,9 @@ public class MainActivity extends Activity {
         addBoneBtn.setOnClickListener(v -> runResultAndSync(NativeBridge::armatureAddBone));
         TextView delBoneBtn = chipButton(Strings.delBone(), 0xFF5A2A2A, Color.WHITE);
         delBoneBtn.setOnClickListener(v -> runResultAndSync(NativeBridge::armatureDeleteBone));
-        rigRow1.addView(addArmBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.2f));
-        rigRow1.addView(addBoneBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        rigRow1.addView(delBoneBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.9f));
+        rigRow1.addView(addArmBtn, rowLp(1.2f));
+        rigRow1.addView(addBoneBtn, rowLp(1f));
+        rigRow1.addView(delBoneBtn, rowLp(0.9f));
         rigSection.addView(rigRow1);
 
         LinearLayout rigRow2 = new LinearLayout(this);
@@ -1816,10 +1831,15 @@ public class MainActivity extends Activity {
         nextBoneBtn.setOnClickListener(v -> runResultAndSync(() -> NativeBridge.armatureSelectBone(Math.min(Math.max(0, curBoneCount - 1), curActiveBone + 1))));
         rigXrayBtn = chipButton(Strings.xrayBones(), COL_BTN, COL_CYAN);
         rigXrayBtn.setOnClickListener(v -> runResultAndSync(() -> NativeBridge.armatureSetXray(!curArmXray)));
-        rigRow2.addView(prevBoneBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        rigRow2.addView(nextBoneBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        rigRow2.addView(rigXrayBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.2f));
+        rigRow2.addView(prevBoneBtn, rowLp(1f));
+        rigRow2.addView(nextBoneBtn, rowLp(1f));
         rigSection.addView(rigRow2);
+        LinearLayout.LayoutParams xrLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        xrLp.setMargins(dp(2), dp(3), dp(2), dp(3));
+        rigXrayBtn.setGravity(Gravity.CENTER);
+        rigXrayBtn.setLayoutParams(xrLp);
+        rigSection.addView(rigXrayBtn);
 
         LinearLayout rigRow3 = new LinearLayout(this);
         TextView autoWBtn = chipButton(Strings.autoWeights(), 0xFF3E4E24, 0xFFE6FFBC);
@@ -1832,9 +1852,9 @@ public class MainActivity extends Activity {
             highlightChip(rigWpSubBtn, curWpSub);
             glView.queueEvent(() -> NativeBridge.setWeightBrush(curWpRad, curWpStr, curWpSub));
         });
-        rigRow3.addView(autoWBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.2f));
-        rigRow3.addView(rigWpBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.2f));
-        rigRow3.addView(rigWpSubBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.8f));
+        rigRow3.addView(autoWBtn, rowLp(1.2f));
+        rigRow3.addView(rigWpBtn, rowLp(1.2f));
+        rigRow3.addView(rigWpSubBtn, rowLp(0.8f));
         rigSection.addView(rigRow3);
 
         LinearLayout rigRow4 = new LinearLayout(this);
@@ -1844,9 +1864,9 @@ public class MainActivity extends Activity {
         ikBtn.setOnClickListener(v -> runResultAndSync(() -> NativeBridge.solveIkToCursor(2)));
         TextView restBtn = chipButton(Strings.restPose(), COL_BTN, COL_TEXT);
         restBtn.setOnClickListener(v -> runResultAndSync(NativeBridge::armatureResetPose));
-        rigRow4.addView(normWBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        rigRow4.addView(ikBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.2f));
-        rigRow4.addView(restBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        rigRow4.addView(normWBtn, rowLp(1f));
+        rigRow4.addView(ikBtn, rowLp(1.2f));
+        rigRow4.addView(restBtn, rowLp(1f));
         rigSection.addView(rigRow4);
 
         rigSection.addView(smallLabel("Bone Pose Rot (X / Y / Z)"));
@@ -1889,9 +1909,9 @@ public class MainActivity extends Activity {
         camViewBtn.setOnClickListener(v -> runResultAndSync(() -> NativeBridge.setCameraView(!curCamView)));
         TextView nextCamBtn = chipButton(Strings.nextCam(), COL_BTN, COL_TEXT);
         nextCamBtn.setOnClickListener(v -> runResultAndSync(NativeBridge::cycleCamera));
-        camRow1.addView(addCamBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        camRow1.addView(camViewBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.1f));
-        camRow1.addView(nextCamBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        camRow1.addView(addCamBtn, rowLp(1f));
+        camRow1.addView(camViewBtn, rowLp(1.1f));
+        camRow1.addView(nextCamBtn, rowLp(1f));
         animCamSection.addView(camRow1);
 
         camSafeBtn = chipButton(Strings.safeFrames(), COL_BTN, COL_TEXT);
@@ -1900,6 +1920,11 @@ public class MainActivity extends Activity {
             highlightChip(camSafeBtn, curSafeFrames);
             glView.queueRenderAction(() -> NativeBridge.setSafeFrames(curSafeFrames));
         });
+        LinearLayout.LayoutParams sfLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sfLp.setMargins(dp(2), dp(3), dp(2), dp(3));
+        camSafeBtn.setGravity(Gravity.CENTER);
+        camSafeBtn.setLayoutParams(sfLp);
         animCamSection.addView(camSafeBtn);
 
         animCamSection.addView(smallLabel("Focal Length (mm)"));
@@ -1934,9 +1959,9 @@ public class MainActivity extends Activity {
             runResultAndSync(NativeBridge::deleteKeyframe);
             refreshGraphEditor();
         });
-        keyRow.addView(kLrs, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        keyRow.addView(kBone, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        keyRow.addView(kDel, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        keyRow.addView(kLrs, rowLp(1f));
+        keyRow.addView(kBone, rowLp(1f));
+        keyRow.addView(kDel, rowLp(1f));
         animCamSection.addView(keyRow);
 
         animCamSection.addView(buttonGrid(Strings.interpNames(), 4, idx -> {
@@ -1958,9 +1983,9 @@ public class MainActivity extends Activity {
         gnBtn.setOnClickListener(v -> runResultAndSync(() -> NativeBridge.runGeoNodesLite(64, 1.9f, 42)));
         TextView scBtn = chipButton(Strings.scatterBtn(), COL_BTN, COL_TEXT);
         scBtn.setOnClickListener(v -> runResultAndSync(() -> NativeBridge.scatterActiveObject(36, 5.5f, 11)));
-        spRow1.addView(terrBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        spRow1.addView(gnBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        spRow1.addView(scBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        spRow1.addView(terrBtn, rowLp(1f));
+        spRow1.addView(gnBtn, rowLp(1f));
+        spRow1.addView(scBtn, rowLp(1f));
         simProcSection.addView(spRow1);
 
         LinearLayout spRow2 = new LinearLayout(this);
@@ -1974,8 +1999,8 @@ public class MainActivity extends Activity {
             glView.queueEvent(() -> NativeBridge.setTerrainBrushRaise(false));
             runResultAndSync(() -> NativeBridge.sculptTerrainAtCursor(1.8f, 0.35f));
         });
-        spRow2.addView(tRaiseBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        spRow2.addView(tLowerBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        spRow2.addView(tRaiseBtn, rowLp(1f));
+        spRow2.addView(tLowerBtn, rowLp(1f));
         simProcSection.addView(spRow2);
 
         LinearLayout spRow3 = new LinearLayout(this);
@@ -1990,9 +2015,9 @@ public class MainActivity extends Activity {
             runResultAndSync(() -> NativeBridge.bakeRigidToKeyframes(40));
             refreshGraphEditor();
         });
-        spRow3.addView(rbBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.1f));
-        spRow3.addView(stepRbBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        spRow3.addView(bakeBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        spRow3.addView(rbBtn, rowLp(1.1f));
+        spRow3.addView(stepRbBtn, rowLp(1f));
+        spRow3.addView(bakeBtn, rowLp(1f));
         simProcSection.addView(spRow3);
 
         LinearLayout spRow4 = new LinearLayout(this);
@@ -2000,8 +2025,8 @@ public class MainActivity extends Activity {
         clBtn.setOnClickListener(v -> runResultAndSync(NativeBridge::addClothObject));
         TextView stClBtn = chipButton(Strings.stepClothBtn(), COL_BTN, 0xFFFFB0C2);
         stClBtn.setOnClickListener(v -> runResultAndSync(() -> NativeBridge.stepClothSims(8)));
-        spRow4.addView(clBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        spRow4.addView(stClBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        spRow4.addView(clBtn, rowLp(1f));
+        spRow4.addView(stClBtn, rowLp(1f));
         simProcSection.addView(spRow4);
         content.addView(simProcSection);
 
@@ -2015,8 +2040,8 @@ public class MainActivity extends Activity {
         ptBtn.setOnClickListener(v -> runPathTraceDialog(false));
         TextView ptABtn = chipButton(Strings.pathTraceAlphaBtn(), 0xFF284858, Color.WHITE);
         ptABtn.setOnClickListener(v -> runPathTraceDialog(true));
-        rbRow1.addView(ptBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        rbRow1.addView(ptABtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        rbRow1.addView(ptBtn, rowLp(1f));
+        rbRow1.addView(ptABtn, rowLp(1f));
         renderBridgeSection.addView(rbRow1);
 
         TextView bridgeBtn = fullWidthButton(Strings.sendBridgeBtn(), 0xFF2D4C5A, Color.WHITE);
@@ -2035,8 +2060,8 @@ public class MainActivity extends Activity {
         scriptBtn.setOnClickListener(v -> showScriptDialog());
         TextView profBtn = chipButton(Strings.profilerBtn(), 0xFF2B463A, 0xFF9EFFCC);
         profBtn.setOnClickListener(v -> toggleProfilerHud());
-        v2Row.addView(scriptBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        v2Row.addView(profBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        v2Row.addView(scriptBtn, rowLp(1f));
+        v2Row.addView(profBtn, rowLp(1f));
         v2Section.addView(v2Row);
         content.addView(v2Section);
 
@@ -2123,7 +2148,7 @@ public class MainActivity extends Activity {
         statsText.setTextColor(COL_TEXT);
         statsText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
         statsText.setTypeface(Typeface.MONOSPACE);
-        bar.addView(statsText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        bar.addView(statsText, rowLp(1f));
 
         statusText = new TextView(this);
         statusText.setTextColor(COL_ORANGE);
@@ -2440,7 +2465,7 @@ public class MainActivity extends Activity {
                             applyBtn.setOnClickListener(v -> runResultAndSync(() -> NativeBridge.poseApply(idx)));
                             TextView delBtn = miniChip("X", 0xFF5A2A2A, Color.WHITE);
                             delBtn.setOnClickListener(v -> runResultAndSync(() -> NativeBridge.poseDelete(idx)));
-                            prow.addView(applyBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                            prow.addView(applyBtn, rowLp(1f));
                             prow.addView(delBtn);
                             poseListBox.addView(prow);
                         }
@@ -2720,7 +2745,7 @@ public class MainActivity extends Activity {
             showCollectionOptionsDialog(colId, name);
             return true;
         });
-        row.addView(label, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(label, rowLp(1f));
 
         TextView moveBtn = new TextView(this);
         moveBtn.setText(Strings.moveSelHere());
@@ -2780,7 +2805,7 @@ public class MainActivity extends Activity {
             showRenameObjectDialog(id, name);
             return true;
         });
-        row.addView(label, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(label, rowLp(1f));
 
         TextView ren = new TextView(this);
         ren.setText("✎");
@@ -2848,7 +2873,7 @@ public class MainActivity extends Activity {
                 et.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
                 fields[r][c] = et;
                 cell.addView(et);
-                LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                LinearLayout.LayoutParams clp = rowLp(1f);
                 clp.setMargins(dp(2), 0, dp(2), dp(4));
                 line.addView(cell, clp);
             }
@@ -2892,7 +2917,7 @@ public class MainActivity extends Activity {
         title.setTextColor(COL_CYAN);
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
         title.setTypeface(Typeface.DEFAULT_BOLD);
-        hdr.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        hdr.addView(title, rowLp(1f));
         hdr.addView(miniBtn("⟳", COL_ORANGE, v -> {
             runResultAndSync(() -> NativeBridge.uvTransform(0f, 0f, 45f, 1.0f));
             refreshUvEditor();
@@ -2928,8 +2953,8 @@ public class MainActivity extends Activity {
             runResultAndSync(() -> NativeBridge.uvPack(0.025f));
             refreshUvEditor();
         });
-        row.addView(smart, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        row.addView(pack, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(smart, rowLp(1f));
+        row.addView(pack, rowLp(1f));
         panel.addView(row);
 
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
@@ -2981,7 +3006,7 @@ public class MainActivity extends Activity {
         title.setTextColor(0xFFF5A623);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
-        hdr.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        hdr.addView(title, rowLp(1f));
         TextView close = miniChip("X", 0xFF5A2A2A, Color.WHITE);
         close.setOnClickListener(v -> {
             shaderOverlayPanel.setVisibility(View.GONE);
@@ -3035,7 +3060,7 @@ public class MainActivity extends Activity {
         title.setTextColor(0xFF7CE8A8);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
-        hdr.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        hdr.addView(title, rowLp(1f));
         TextView close = miniChip("X", 0xFF5A2A2A, Color.WHITE);
         close.setOnClickListener(v -> {
             graphOverlayPanel.setVisibility(View.GONE);
@@ -3193,7 +3218,7 @@ public class MainActivity extends Activity {
             @Override public void onStartTrackingTouch(SeekBar sb) {}
             @Override public void onStopTrackingTouch(SeekBar sb) { syncState(); }
         });
-        bar.addView(tlScrubBar, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        bar.addView(tlScrubBar, rowLp(1f));
 
         TextView keyBtn = miniChip("◆", 0xFF5A4218, 0xFFFFE599);
         keyBtn.setOnClickListener(v -> {
@@ -3314,7 +3339,7 @@ public class MainActivity extends Activity {
             title.setSingleLine(true);
             final JSONObject modCopy = m;
             title.setOnClickListener(v -> showEditModifierDialog(modCopy));
-            row.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            row.addView(title, rowLp(1f));
 
             row.addView(miniBtn("▲", COL_TEXT, v -> runResultAndSync(() -> NativeBridge.modifierAction(id, 1))));
             row.addView(miniBtn("▼", COL_TEXT, v -> runResultAndSync(() -> NativeBridge.modifierAction(id, 2))));
@@ -3356,17 +3381,17 @@ public class MainActivity extends Activity {
         EditText p1Et = makeNumField(String.format(Locale.US, "%.3f", p1));
         EditText p2Et = makeNumField(String.format(Locale.US, "%.3f", p2));
         EditText cntEt = makeNumField(String.valueOf(cnt));
-        row.addView(labeledCell("Param 1", p1Et), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        row.addView(labeledCell("Param 2", p2Et), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        row.addView(labeledCell("Count/Lvl", cntEt), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(labeledCell("Param 1", p1Et), rowLp(1f));
+        row.addView(labeledCell("Param 2", p2Et), rowLp(1f));
+        row.addView(labeledCell("Count/Lvl", cntEt), rowLp(1f));
         root.addView(row);
 
         LinearLayout row2 = new LinearLayout(this);
         row2.setOrientation(LinearLayout.HORIZONTAL);
         EditText subEt = makeNumField(String.valueOf(sub));
         EditText flgEt = makeNumField(String.valueOf(flags));
-        row2.addView(labeledCell("SubMode", subEt), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        row2.addView(labeledCell("AxisFlags", flgEt), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        row2.addView(labeledCell("SubMode", subEt), rowLp(1f));
+        row2.addView(labeledCell("AxisFlags", flgEt), rowLp(1f));
         root.addView(row2);
 
         new AlertDialog.Builder(this)
@@ -3401,9 +3426,9 @@ public class MainActivity extends Activity {
         EditText sizeEt = makeNumField("0.80");
         EditText depthEt = makeNumField("0.22");
         EditText bevelEt = makeNumField("0.03");
-        row.addView(labeledCell("Size", sizeEt), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        row.addView(labeledCell("Depth", depthEt), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        row.addView(labeledCell("Bevel", bevelEt), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(labeledCell("Size", sizeEt), rowLp(1f));
+        row.addView(labeledCell("Depth", depthEt), rowLp(1f));
+        row.addView(labeledCell("Bevel", bevelEt), rowLp(1f));
         root.addView(row);
 
         new AlertDialog.Builder(this)
@@ -3428,8 +3453,8 @@ public class MainActivity extends Activity {
 
         EditText segEt = makeNumField("24");
         EditText angEt = makeNumField("360");
-        root.addView(labeledCell("Segments", segEt), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        root.addView(labeledCell("Angle°", angEt), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        root.addView(labeledCell("Segments", segEt), rowLp(1f));
+        root.addView(labeledCell("Angle°", angEt), rowLp(1f));
 
         new AlertDialog.Builder(this)
                 .setTitle(Strings.spinLatheBtn())
@@ -4047,9 +4072,21 @@ public class MainActivity extends Activity {
                 .show();
     }
 
+    private LinearLayout.LayoutParams rowLp(float weight) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, weight);
+        int m = dp(2);
+        lp.setMargins(m, m, m, m);
+        lp.gravity = Gravity.CENTER_VERTICAL;
+        return lp;
+    }
+
     private void highlightChip(TextView v, boolean active) {
         if (v == null) return;
-        v.setBackground(roundBox(active ? COL_ORANGE : COL_BTN, dp(6), active ? 0xFFFFB266 : 0x22FFFFFF));
+        int pl = v.getPaddingLeft(), pt = v.getPaddingTop(), pr = v.getPaddingRight(), pb = v.getPaddingBottom();
+        v.setBackground(roundBox(active ? COL_ORANGE : COL_BTN, dp(6), active ? 0xFFFFC178 : 0x33FFFFFF));
+        v.setPadding(pl, pt, pr, pb);
+        v.setElevation(0f);
         v.setTextColor(active ? 0xFF141518 : COL_TEXT);
     }
 
@@ -4058,7 +4095,10 @@ public class MainActivity extends Activity {
         tv.setText(text);
         tv.setTextColor(fg);
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-        tv.setPadding(dp(9), dp(6), dp(9), dp(6));
+        tv.setGravity(Gravity.CENTER);
+        tv.setMaxLines(1);
+        tv.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        tv.setPadding(dp(6), dp(6), dp(6), dp(6));
         tv.setBackground(roundBox(bg, dp(6), 0x22FFFFFF));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -4126,7 +4166,7 @@ public class MainActivity extends Activity {
             tv.setGravity(Gravity.CENTER);
             tv.setPadding(dp(4), dp(6), dp(4), dp(6));
             tv.setBackground(roundBox(bg, dp(6), 0x22FFFFFF));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            LinearLayout.LayoutParams lp = rowLp(1f);
             lp.setMargins(dp(2), dp(2), dp(2), dp(2));
             tv.setLayoutParams(lp);
             tv.setOnClickListener(v -> onClick.call(idx));
@@ -4288,6 +4328,194 @@ public class MainActivity extends Activity {
             }
         }
         return super.onKeyDown(keyCode, event);
+    }
+
+    private void applySafeInsets() {
+        int t = Math.max(dp(8), safeTopPx + dp(6));
+        int b = Math.max(dp(6), safeBottomPx + dp(4));
+        if (topBarView != null && topBarView.getLayoutParams() instanceof FrameLayout.LayoutParams) {
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) topBarView.getLayoutParams();
+            lp.topMargin = t;
+            topBarView.setLayoutParams(lp);
+        }
+        if (leftRailView != null && leftRailView.getLayoutParams() instanceof FrameLayout.LayoutParams) {
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) leftRailView.getLayoutParams();
+            lp.topMargin = t + dp(52);
+            lp.bottomMargin = b + dp(84);
+            leftRailView.setLayoutParams(lp);
+        }
+        if (rightDrawer != null && rightDrawer.getLayoutParams() instanceof FrameLayout.LayoutParams) {
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) rightDrawer.getLayoutParams();
+            lp.topMargin = t + dp(52);
+            lp.bottomMargin = b + dp(84);
+            rightDrawer.setLayoutParams(lp);
+        }
+        if (bottomBarView != null && bottomBarView.getLayoutParams() instanceof FrameLayout.LayoutParams) {
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) bottomBarView.getLayoutParams();
+            lp.bottomMargin = b;
+            bottomBarView.setLayoutParams(lp);
+        }
+        if (timelineBar != null && timelineBar.getLayoutParams() instanceof FrameLayout.LayoutParams) {
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) timelineBar.getLayoutParams();
+            lp.bottomMargin = b + dp(34);
+            timelineBar.setLayoutParams(lp);
+        }
+    }
+
+    private LinearLayout buildHomeScreen() {
+        LinearLayout overlay = new LinearLayout(this);
+        overlay.setOrientation(LinearLayout.VERTICAL);
+        overlay.setGravity(Gravity.CENTER);
+        overlay.setBackgroundColor(0xF215171C);
+        overlay.setClickable(true);
+        overlay.setFocusable(true);
+        overlay.setPadding(dp(24), dp(24), dp(24), dp(24));
+
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setGravity(Gravity.CENTER_HORIZONTAL);
+        card.setBackground(roundBox(0xFF20232B, dp(16), 0xFF3E4452));
+        card.setPadding(dp(22), dp(24), dp(22), dp(22));
+
+        TextView title = new TextView(this);
+        title.setText("BLENDER MOBILE RS");
+        title.setTextColor(COL_ORANGE);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        card.addView(title);
+
+        TextView sub = new TextView(this);
+        sub.setText(Strings.t("Pure Rust 3D Editor · v2.0.1", "محرر ثلاثي الأبعاد بـ Rust · v2.0.1"));
+        sub.setTextColor(COL_MUTED);
+        sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        sub.setPadding(0, dp(4), 0, dp(18));
+        card.addView(sub);
+
+        TextView resumeBtn = fullWidthButton(Strings.t("Resume Current Scene", "متابعة المشهد الحالي"), COL_ORANGE, 0xFF141518);
+        resumeBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        resumeBtn.setPadding(dp(12), dp(11), dp(12), dp(11));
+        resumeBtn.setOnClickListener(v -> showHomeScreen(false));
+        card.addView(resumeBtn);
+
+        TextView newBtn = fullWidthButton(Strings.t("New Empty Scene", "مشهد جديد"), 0xFF2D5944, Color.WHITE);
+        newBtn.setPadding(dp(12), dp(10), dp(12), dp(10));
+        newBtn.setOnClickListener(v -> {
+            showHomeScreen(false);
+            runAndSync(NativeBridge::resetScene);
+        });
+        card.addView(newBtn);
+
+        TextView openBtn = fullWidthButton(Strings.t("Open Project (.brs)", "فتح مشروع (.brs)"), 0xFF4D3B6E, Color.WHITE);
+        openBtn.setPadding(dp(12), dp(10), dp(12), dp(10));
+        openBtn.setOnClickListener(v -> {
+            showHomeScreen(false);
+            launchOpenBrs();
+        });
+        card.addView(openBtn);
+
+        TextView impBtn = fullWidthButton(Strings.t("Import 3D Model (GLB / OBJ / STL)", "استيراد نموذج 3D"), 0xFF2F486E, Color.WHITE);
+        impBtn.setPadding(dp(12), dp(10), dp(12), dp(10));
+        impBtn.setOnClickListener(v -> {
+            showHomeScreen(false);
+            launchImportPicker();
+        });
+        card.addView(impBtn);
+
+        TextView langBtn = fullWidthButton(Strings.t("Language: English (Switch)", "اللغة: العربية (تبديل)"), 0xFF343844, COL_TEXT);
+        langBtn.setPadding(dp(12), dp(9), dp(12), dp(9));
+        langBtn.setOnClickListener(v -> {
+            Strings.toggle(this);
+            recreate();
+        });
+        card.addView(langBtn);
+
+        TextView exitBtn = fullWidthButton(Strings.t("Exit App", "خروج من التطبيق"), 0xFF5A2A2A, 0xFFFFD8D8);
+        exitBtn.setPadding(dp(12), dp(9), dp(12), dp(9));
+        exitBtn.setOnClickListener(v -> finish());
+        card.addView(exitBtn);
+
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                Math.min(dp(340), getResources().getDisplayMetrics().widthPixels - dp(40)),
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        overlay.addView(card, clp);
+        return overlay;
+    }
+
+    private void showHomeScreen(boolean show) {
+        if (homeScreenOverlay == null) return;
+        if (show) {
+            curAnimPlaying = false;
+            animHandler.removeCallbacks(animTickRunnable);
+            homeScreenOverlay.setVisibility(View.VISIBLE);
+        } else {
+            homeScreenOverlay.setVisibility(View.GONE);
+            applyImmersiveMode();
+            syncState();
+        }
+    }
+
+    private void showFileMenuDialog() {
+        String[] items = {
+                Strings.t("Home Screen", "الصفحة الرئيسية"),
+                Strings.t("Save Project (.brs)", "حفظ مشروع (.brs)"),
+                Strings.t("Open Project (.brs)", "فتح مشروع (.brs)"),
+                Strings.t("Import 3D Model", "استيراد نموذج 3D"),
+                Strings.t("Import glTF Folder", "استيراد مجلد glTF"),
+                Strings.t("Export...", "تصدير متقدم..."),
+                Strings.t("Share GLB", "مشاركة GLB"),
+                Strings.t("3D Print Check", "فحص الطباعة 3D"),
+                Strings.t("Language: AR / EN", "تبديل اللغة AR / EN"),
+                Strings.t("Profiler HUD & Shortcuts", "لوحة الأداء والاختصارات"),
+                Strings.t("Exit App", "خروج من التطبيق")
+        };
+        new AlertDialog.Builder(this)
+                .setTitle(Strings.t("File", "ملف"))
+                .setItems(items, (d, which) -> {
+                    switch (which) {
+                        case 0: showHomeScreen(true); break;
+                        case 1: launchSaveBrs(); break;
+                        case 2: launchOpenBrs(); break;
+                        case 3: launchImportPicker(); break;
+                        case 4: launchFolderImport(); break;
+                        case 5: showExportDialog(); break;
+                        case 6: exportAndShareOrSave(0, false, true, 1.0f, false, true); break;
+                        case 7: showPrintCheckDialog(); break;
+                        case 8: Strings.toggle(this); recreate(); break;
+                        case 9: toggleProfilerHud(); break;
+                        case 10: finish(); break;
+                    }
+                })
+                .setNegativeButton(Strings.cancel(), null)
+                .show();
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (uvOverlayPanel != null && uvOverlayPanel.getVisibility() == View.VISIBLE) {
+            uvOverlayPanel.setVisibility(View.GONE);
+            highlightChip(uvToggleBtn, false);
+            return;
+        }
+        if (shaderOverlayPanel != null && shaderOverlayPanel.getVisibility() == View.VISIBLE) {
+            shaderOverlayPanel.setVisibility(View.GONE);
+            highlightChip(shdToggleBtn, false);
+            return;
+        }
+        if (graphOverlayPanel != null && graphOverlayPanel.getVisibility() == View.VISIBLE) {
+            graphOverlayPanel.setVisibility(View.GONE);
+            highlightChip(graphToggleBtn, false);
+            return;
+        }
+        if (rightDrawer != null && rightDrawer.getVisibility() == View.VISIBLE) {
+            rightDrawer.setVisibility(View.GONE);
+            if (panelToggleBtn != null) panelToggleBtn.setText(Strings.inspector());
+            return;
+        }
+        if (homeScreenOverlay != null && homeScreenOverlay.getVisibility() != View.VISIBLE) {
+            showHomeScreen(true);
+            return;
+        }
+        super.onBackPressed();
     }
 
     private interface IntCallback {
