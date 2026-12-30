@@ -2919,6 +2919,16 @@ public class MainActivity extends Activity {
         fluidRow.addView(stepWat, rowLp(1f));
         simProcSection.addView(fluidRow);
 
+        simProcSection.addView(smallLabel(Strings.t("Soft Body & Hair (v7.2)", "أجسام مرنة وشعر (v7.2)")));
+        LinearLayout sbhRow = new LinearLayout(this);
+        TextView hairBtn = chipButton(Strings.t("+Hair Curves", "+خصل شعر"), 0xFF4A3520, COL_ORANGE);
+        hairBtn.setOnClickListener(v -> runResultAndSync(() -> NativeBridge.addHairCurves(48, 0.95f)));
+        TextView softBtn = chipButton(Strings.t("Soft Bounce", "ارتداد مرن"), 0xFF3E3454, Color.WHITE);
+        softBtn.setOnClickListener(v -> runResultAndSync(() -> NativeBridge.applySoftBodyBounce(0.32f)));
+        sbhRow.addView(hairBtn, rowLp(1f));
+        sbhRow.addView(softBtn, rowLp(1f));
+        simProcSection.addView(sbhRow);
+
         wsSimProc = simProcSection;
         content.addView(simProcSection);
 
@@ -3053,6 +3063,12 @@ public class MainActivity extends Activity {
                 0xFF2B463A, 0xFF9EFFCC);
         compGraphBtn.setOnClickListener(v -> showCompositorChainDialog());
         renderBridgeSection.addView(compGraphBtn);
+
+        TextView vseBtn = fullWidthButton(
+                Strings.t("Video Sequencer VSE (v7.3)", "محرر الفيديو VSE (v7.3)"),
+                0xFF3E2D44, Color.WHITE);
+        vseBtn.setOnClickListener(v -> showVseDialog());
+        renderBridgeSection.addView(vseBtn);
 
         wsRenderBridge = renderBridgeSection;
         content.addView(renderBridgeSection);
@@ -5999,7 +6015,7 @@ public class MainActivity extends Activity {
         card.addView(title);
 
         TextView sub = new TextView(this);
-        sub.setText(Strings.t("Pure Rust 3D Editor · v7.1.0", "محرر ثلاثي الأبعاد بـ Rust · v7.1.0"));
+        sub.setText(Strings.t("Pure Rust 3D Editor · v7.3.0", "محرر ثلاثي الأبعاد بـ Rust · v7.3.0"));
         sub.setTextColor(COL_MUTED);
         sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         sub.setPadding(0, dp(4), 0, dp(18));
@@ -7021,6 +7037,100 @@ public class MainActivity extends Activity {
                     final float ex = exp[0];
                     final int t = tm[0];
                     runResultAndSync(() -> NativeBridge.applyCompositorChain(b, s, f, vg, ex, t));
+                })
+                .setNegativeButton(Strings.close(), null)
+                .show();
+    }
+
+    private final java.util.ArrayList<String> vseClips = new java.util.ArrayList<>();
+
+    /**
+     * v7.3.0: Lightweight Video Sequencer (VSE) clip timeline manager & JSON manifest exporter.
+     */
+    private void showVseDialog() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(12), dp(8), dp(12), dp(6));
+
+        final TextView listTv = new TextView(this);
+        listTv.setTypeface(Typeface.MONOSPACE);
+        listTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.6f);
+        listTv.setTextColor(0xFFD6E4F0);
+        listTv.setBackground(roundBox(0xFF12151B, dp(6), 0x33FFFFFF));
+        listTv.setPadding(dp(8), dp(8), dp(8), dp(8));
+
+        final Runnable refreshList = () -> {
+            StringBuilder sb = new StringBuilder();
+            if (vseClips.isEmpty()) {
+                sb.append(Strings.t(
+                        "Timeline is empty. Tap buttons above to add clips.",
+                        "الخط الزمني فارغ. اضغط الأزرار بالأعلى لإضافة مقاطع."));
+            } else {
+                int totalSec = 0;
+                for (int i = 0; i < vseClips.size(); i++) {
+                    sb.append(i + 1).append(". ").append(vseClips.get(i)).append('\n');
+                    totalSec += 3;
+                }
+                sb.append("\nTotal: ").append(vseClips.size()).append(" clips · ~").append(totalSec)
+                        .append("s (").append(totalSec * 24).append("f @ 24fps)");
+            }
+            listTv.setText(sb.toString());
+        };
+
+        box.addView(smallLabel(Strings.t("Add Clip to Sequencer", "إضافة مقطع إلى الخط الزمني")));
+        String[] addLabels = {
+                Strings.t("+Scene Shot", "+لقطة مشهد"),
+                Strings.t("+Turntable", "+دوران 360°"),
+                Strings.t("+Title Card", "+بطاقة عنوان"),
+                Strings.t("+Fade Trans", "+انتقال تلاشي")
+        };
+        String[] addTags = {
+                "SCENE_SHOT  [3.0s · Cut]",
+                "TURNTABLE_360 [3.0s · Cross]",
+                "TITLE_CARD  [3.0s · FadeIn]",
+                "TRANSITION  [FadeToBlack]"
+        };
+        box.addView(buttonGrid(addLabels, 2, idx -> {
+            vseClips.add(addTags[idx]);
+            recordLog("ACT", "VSE + " + addTags[idx]);
+            refreshList.run();
+        }, 0xFF2B4652));
+
+        LinearLayout ctrlRow = new LinearLayout(this);
+        TextView undoC = chipButton(Strings.t("Undo Clip", "حذف الأخير"), COL_BTN, Color.WHITE);
+        undoC.setOnClickListener(v -> {
+            if (!vseClips.isEmpty()) vseClips.remove(vseClips.size() - 1);
+            refreshList.run();
+        });
+        TextView clrC = chipButton(Strings.t("Clear All", "مسح الكل"), 0xFF5A2A2A, 0xFFFFD8D8);
+        clrC.setOnClickListener(v -> {
+            vseClips.clear();
+            refreshList.run();
+        });
+        ctrlRow.addView(undoC, rowLp(1f));
+        ctrlRow.addView(clrC, rowLp(1f));
+        box.addView(ctrlRow);
+
+        ScrollView sv = new ScrollView(this);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(190));
+        slp.topMargin = dp(6);
+        sv.addView(listTv);
+        box.addView(sv, slp);
+        refreshList.run();
+
+        new AlertDialog.Builder(this)
+                .setTitle(Strings.t("Video Sequencer VSE (v7.3.0)", "محرر الفيديو VSE (v7.3.0)"))
+                .setView(box)
+                .setPositiveButton(Strings.t("Export JSON", "تصدير Timeline"), (d, w) -> {
+                    StringBuilder j = new StringBuilder("{\n  \"vseVersion\": \"1.0\",\n  \"fps\": 24,\n  \"clips\": [\n");
+                    for (int i = 0; i < vseClips.size(); i++) {
+                        if (i > 0) j.append(",\n");
+                        j.append("    \"").append(vseClips.get(i).replace("\"", "\\\"")).append("\"");
+                    }
+                    j.append("\n  ]\n}\n");
+                    showSaveOrShareDialog("vse_timeline.json", "application/json",
+                            j.toString().getBytes(StandardCharsets.UTF_8));
                 })
                 .setNegativeButton(Strings.close(), null)
                 .show();

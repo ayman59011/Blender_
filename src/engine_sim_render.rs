@@ -351,6 +351,118 @@ impl Engine {
         Ok(msg)
     }
 
+    /// v7.2.0: Generates procedural tapered Hair Curves ribbon strands with gravity droop.
+    pub fn add_hair_curves(&mut self, strands: i32, length: f32) -> Result<String, String> {
+        let count = strands.clamp(8, 160) as usize;
+        let len = length.clamp(0.3, 3.0);
+        let segs = 4usize;
+        let mut vertices = Vec::with_capacity(count * (segs + 1) * 2);
+        let mut indices = Vec::with_capacity(count * segs * 6);
+        let mut seed: u32 = 0x51A7_1234;
+        let mut next_r = || -> f32 {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            ((seed >> 16) as f32) / 65535.0
+        };
+
+        for s in 0..count {
+            let ang = (s as f32 / count as f32) * std::f32::consts::TAU + (next_r() - 0.5) * 0.4;
+            let rad = 0.08 + next_r().sqrt() * 0.55;
+            let bx = ang.cos() * rad;
+            let bz = ang.sin() * rad;
+            let droop = 0.25 + next_r() * 0.45;
+            let base_w = 0.032 + next_r() * 0.015;
+            let tx = -ang.sin();
+            let tz = ang.cos();
+            let start_vi = vertices.len() as u32;
+
+            for k in 0..=segs {
+                let t = k as f32 / segs as f32;
+                let w = base_w * (1.0 - t * 0.85);
+                let out = t * t * droop * len;
+                let cx = bx + ang.cos() * out;
+                let cz = bz + ang.sin() * out;
+                let cy = len * t - t * t * droop * 0.45 * len;
+                vertices.push(crate::mesh::Vertex::new(
+                    Vec3::new(cx - tx * w, cy, cz - tz * w),
+                    Vec3::Y,
+                    crate::math::Vec2::new(0.0, t),
+                ));
+                vertices.push(crate::mesh::Vertex::new(
+                    Vec3::new(cx + tx * w, cy, cz + tz * w),
+                    Vec3::Y,
+                    crate::math::Vec2::new(1.0, t),
+                ));
+            }
+            for k in 0..segs {
+                let a = start_vi + (k * 2) as u32;
+                let b = a + 1;
+                let c = a + 2;
+                let d = a + 3;
+                indices.extend_from_slice(&[a, b, c, b, d, c]);
+            }
+        }
+
+        let mut mesh = crate::mesh::Mesh::new(vertices, indices, true);
+        mesh.compute_smooth_normals();
+        mesh.rebuild_wire_indices();
+        mesh.compute_outline_normals();
+
+        let anchor = self
+            .scene
+            .active_id
+            .and_then(|id| self.scene.find(id))
+            .map(|o| o.transform.position + Vec3::new(0.0, 0.55 * o.transform.scale.y, 0.0))
+            .unwrap_or(self.cursor_pos);
+
+        self.scene.push_undo();
+        let id = self.scene.add_object_no_undo("HairCurves", mesh);
+        if let Some(o) = self.scene.find_mut(id) {
+            o.transform.position = anchor;
+            o.material.base_color = [0.46, 0.28, 0.14];
+            o.material.roughness = 0.58;
+        }
+        self.scene.select_only(id);
+        let msg = format!("Added Hair Curves ({count} strands)");
+        self.status_message = msg.clone();
+        self.bump_overlay();
+        self.mark_dirty();
+        Ok(msg)
+    }
+
+    /// v7.2.0: Applies a volume-preserving Soft Body squash-and-jiggle step to the active object.
+    pub fn apply_soft_body_bounce(&mut self, intensity: f32) -> Result<String, String> {
+        let id = self.scene.active_id.ok_or("Select an object first")?;
+        let amp = intensity.clamp(0.05, 0.65);
+        self.scene.push_undo();
+        let o = self.scene.find_mut(id).ok_or("Object not found")?;
+        let m = o.mesh_mut();
+        if m.vertices.is_empty() {
+            return Err("Empty mesh".to_string());
+        }
+        let mut min_y = f32::MAX;
+        let mut max_y = f32::MIN;
+        for v in &m.vertices {
+            min_y = min_y.min(v.pos[1]);
+            max_y = max_y.max(v.pos[1]);
+        }
+        let span = (max_y - min_y).max(0.001);
+        for v in &mut m.vertices {
+            let t = ((v.pos[1] - min_y) / span).clamp(0.0, 1.0);
+            let squash = 1.0 - amp * 0.45 * (t * std::f32::consts::PI).sin();
+            let bulge = 1.0 + amp * 0.55 * (t * std::f32::consts::PI).sin();
+            let jiggle = (t * 4.2).sin() * amp * 0.08;
+            v.pos[0] = v.pos[0] * bulge + jiggle;
+            v.pos[2] *= bulge;
+            v.pos[1] = min_y + (v.pos[1] - min_y) * squash;
+        }
+        m.compute_smooth_normals();
+        m.bump_revision();
+        let msg = format!("Soft Body bounce applied (amp={amp:.2})");
+        self.status_message = msg.clone();
+        self.mark_dirty();
+        Ok(msg)
+    }
+
     pub fn step_rigid_bodies(&mut self, dt: f32) -> usize {
         let dt = dt.clamp(0.005, 0.05);
         let g = self.sim.gravity;

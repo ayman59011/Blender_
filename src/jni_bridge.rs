@@ -2975,3 +2975,30 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_applyCompositorChain(
     });
     unsafe { new_jstring(env, &msg) }
 }
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_addHairCurves(
+    env: JNIEnv,
+    _cls: JClass,
+    strands: JInt,
+    length: JFloat,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let r = app.engine.add_hair_curves(strands, length);
+        result_to_msg(&mut app.engine, r)
+    });
+    unsafe { new_jstring(env, &msg) }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_applySoftBodyBounce(
+    env: JNIEnv,
+    _cls: JClass,
+    intensity: JFloat,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let r = app.engine.apply_soft_body_bounce(intensity);
+        result_to_msg(&mut app.engine, r)
+    });
+    unsafe { new_jstring(env, &msg) }
+}

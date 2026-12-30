@@ -1842,4 +1842,18 @@ mod tests {
         assert!(eng.env.pp.bloom_enabled);
         assert!(eng.env.pp.vignette_strength > 0.3);
     }
+
+    #[test]
+    fn test_v72_v73_hair_and_soft_body() {
+        use crate::engine::Engine;
+
+        let mut eng = Engine::default();
+        let before = eng.scene.objects.len();
+        let h_msg = eng.add_hair_curves(24, 0.9).expect("hair curves");
+        assert!(h_msg.contains("24 strands"), "{h_msg}");
+        assert_eq!(eng.scene.objects.len(), before + 1);
+
+        let s_msg = eng.apply_soft_body_bounce(0.3).expect("soft body");
+        assert!(s_msg.contains("Soft Body"), "{s_msg}");
+    }
 }

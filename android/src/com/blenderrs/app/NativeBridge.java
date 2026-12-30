@@ -299,6 +299,10 @@ public final class NativeBridge {
     public static native String applyCompositorChain(
             boolean bloom, boolean ssao, boolean fxaa, boolean vignette, float exposure, int toneMap);
 
+    // v7.2.0: Hair Curves & Soft Body Bounce
+    public static native String addHairCurves(int strands, float length);
+    public static native String applySoftBodyBounce(float intensity);
+
     public static native void undo();
     public static native void redo();
     public static native void onTrimMemory(int level);
