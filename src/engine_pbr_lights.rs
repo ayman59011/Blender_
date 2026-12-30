@@ -514,4 +514,41 @@ impl Engine {
         self.mark_dirty();
         Ok(msg)
     }
+
+    /// v7.1.0: Applies a visual Compositor node chain (Bloom, SSAO, FXAA, Vignette, Exposure, ToneMap).
+    pub fn set_compositor_node_chain(
+        &mut self,
+        bloom: bool,
+        ssao: bool,
+        fxaa: bool,
+        vignette: bool,
+        exposure: f32,
+        tone_map: i32,
+    ) -> Result<String, String> {
+        let pp = &mut self.env.pp;
+        pp.bloom_enabled = bloom;
+        pp.bloom_strength = if bloom { 0.35 } else { 0.0 };
+        pp.ssao_enabled = ssao;
+        pp.ssao_strength = if ssao { 0.65 } else { 0.0 };
+        pp.fxaa_enabled = fxaa;
+        pp.vignette_strength = if vignette { 0.42 } else { 0.0 };
+        pp.exposure = exposure.clamp(0.4, 2.5);
+        pp.tone_map = match tone_map {
+            0 => ToneMapMode::None,
+            2 => ToneMapMode::AgxLite,
+            _ => ToneMapMode::Aces,
+        };
+        self.compositor.exposure = pp.exposure;
+        let msg = format!(
+            "Compositor: B={} S={} AA={} V={} Exp={:.2}",
+            if bloom { "ON" } else { "OFF" },
+            if ssao { "ON" } else { "OFF" },
+            if fxaa { "ON" } else { "OFF" },
+            if vignette { "ON" } else { "OFF" },
+            pp.exposure
+        );
+        self.status_message = msg.clone();
+        self.mark_dirty();
+        Ok(msg)
+    }
 }

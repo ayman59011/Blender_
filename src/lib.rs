@@ -1826,4 +1826,20 @@ mod tests {
         tex.apply_grain_layer(0.15, 42);
         assert!(tex.revision > rev1);
     }
+
+    #[test]
+    fn test_v70_v71_compositor_chain() {
+        use crate::engine::Engine;
+
+        let mut eng = Engine::default();
+        let msg = eng
+            .set_compositor_node_chain(true, true, true, true, 1.25, 2)
+            .expect("compositor chain");
+        assert!(msg.contains("B=ON"), "{msg}");
+        assert!(msg.contains("S=ON"), "{msg}");
+        assert!(msg.contains("V=ON"), "{msg}");
+        assert!((eng.env.pp.exposure - 1.25).abs() < 0.01);
+        assert!(eng.env.pp.bloom_enabled);
+        assert!(eng.env.pp.vignette_strength > 0.3);
+    }
 }

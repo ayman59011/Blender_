@@ -295,6 +295,10 @@ public final class NativeBridge {
     // v6.8.0: Texture Paint Layers (Multiply / Add / Overlay / Grain)
     public static native String paintLayerOp(int op);
 
+    // v7.1.0: Visual Compositor Node Chain
+    public static native String applyCompositorChain(
+            boolean bloom, boolean ssao, boolean fxaa, boolean vignette, float exposure, int toneMap);
+
     public static native void undo();
     public static native void redo();
     public static native void onTrimMemory(int level);

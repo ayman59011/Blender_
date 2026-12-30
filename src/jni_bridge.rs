@@ -2950,3 +2950,28 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_paintLayerOp(
     });
     unsafe { new_jstring(env, &msg) }
 }
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_applyCompositorChain(
+    env: JNIEnv,
+    _cls: JClass,
+    bloom: JBoolean,
+    ssao: JBoolean,
+    fxaa: JBoolean,
+    vignette: JBoolean,
+    exposure: JFloat,
+    tone_map: JInt,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let r = app.engine.set_compositor_node_chain(
+            bloom != 0,
+            ssao != 0,
+            fxaa != 0,
+            vignette != 0,
+            exposure,
+            tone_map,
+        );
+        result_to_msg(&mut app.engine, r)
+    });
+    unsafe { new_jstring(env, &msg) }
+}

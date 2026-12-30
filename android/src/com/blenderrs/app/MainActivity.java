@@ -2903,6 +2903,12 @@ public class MainActivity extends Activity {
             runResultAndSync(() -> NativeBridge.runGeoNodesPreset(p));
         }, 0xFF2B463C));
 
+        TextView gnGraphBtn = fullWidthButton(
+                Strings.t("GeoNodes Builder (v7.0)", "محرر العقد الهندسية GeoNodes (v7.0)"),
+                0xFF2D4C5A, COL_CYAN);
+        gnGraphBtn.setOnClickListener(v -> showGeoNodesBuilderDialog());
+        simProcSection.addView(gnGraphBtn);
+
         simProcSection.addView(smallLabel(Strings.t("Fluid Water (v5.6)", "محاكاة سطح الماء (v5.6)")));
         LinearLayout fluidRow = new LinearLayout(this);
         TextView addWat = chipButton(Strings.t("+Water", "+ماء"), 0xFF1F4B6E, COL_CYAN);
@@ -3041,6 +3047,12 @@ public class MainActivity extends Activity {
             final int p = idx;
             runResultAndSync(() -> NativeBridge.setCinematicPreset(p));
         }, 0xFF3E2D44));
+
+        TextView compGraphBtn = fullWidthButton(
+                Strings.t("Compositor Nodes (v7.1)", "عقد المعالجة اللاحقة Compositor (v7.1)"),
+                0xFF2B463A, 0xFF9EFFCC);
+        compGraphBtn.setOnClickListener(v -> showCompositorChainDialog());
+        renderBridgeSection.addView(compGraphBtn);
 
         wsRenderBridge = renderBridgeSection;
         content.addView(renderBridgeSection);
@@ -5987,7 +5999,7 @@ public class MainActivity extends Activity {
         card.addView(title);
 
         TextView sub = new TextView(this);
-        sub.setText(Strings.t("Pure Rust 3D Editor · v6.9.0", "محرر ثلاثي الأبعاد بـ Rust · v6.9.0"));
+        sub.setText(Strings.t("Pure Rust 3D Editor · v7.1.0", "محرر ثلاثي الأبعاد بـ Rust · v7.1.0"));
         sub.setTextColor(COL_MUTED);
         sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         sub.setPadding(0, dp(4), 0, dp(18));
@@ -6556,6 +6568,44 @@ public class MainActivity extends Activity {
 
         // --- TAB 5: SAVE / LOAD ---
         LinearLayout pSl = tabPanels[5];
+        pSl.addView(sectionHeader(Strings.t("STUDIO PROFILES (v7.0)", "قوالب الإعدادات الجاهزة (v7.0)")));
+        String[] profNames = {
+                Strings.t("Blender Classic", "كلاسيكي Blender"),
+                Strings.t("Mobile 1-Hand", "هاتف (يد واحدة)"),
+                Strings.t("Tablet S-Pen", "تابلت / قلم"),
+                Strings.t("OLED Battery", "توفير OLED")
+        };
+        pSl.addView(buttonGrid(profNames, 2, pid -> {
+            if (pid == 0) {
+                topBarLayout = 0; topBarBg = 0; sideBarLayout = 0; sideBarBg = 0; sideBarPos = 0;
+                prefs.edit().putInt("ui_theme", 0).putInt("cam_fov", 46).putBoolean("splash_enabled", true).apply();
+                applyUiTheme(0);
+                glView.queueRenderAction(() -> NativeBridge.setCameraFov(46f));
+            } else if (pid == 1) {
+                topBarLayout = 1; topBarBg = 1; sideBarLayout = 1; sideBarBg = 1; sideBarPos = 1;
+                prefs.edit().putInt("ui_theme", 1).putInt("cam_fov", 52).putBoolean("splash_enabled", true).apply();
+                applyUiTheme(1);
+                glView.queueRenderAction(() -> NativeBridge.setCameraFov(52f));
+            } else if (pid == 2) {
+                topBarLayout = 1; topBarBg = 0; sideBarLayout = 0; sideBarBg = 0; sideBarPos = 0;
+                prefs.edit().putInt("ui_theme", 2).putInt("cam_fov", 45).putBoolean("splash_enabled", true).apply();
+                applyUiTheme(2);
+                glView.queueRenderAction(() -> NativeBridge.setCameraFov(45f));
+            } else {
+                topBarLayout = 1; topBarBg = 2; sideBarLayout = 1; sideBarBg = 2; sideBarPos = 0;
+                prefs.edit().putInt("ui_theme", 3).putInt("cam_fov", 46).putBoolean("splash_enabled", false).apply();
+                applyUiTheme(3);
+                glView.queueRenderAction(() -> NativeBridge.setCameraFov(46f));
+            }
+            prefs.edit()
+                    .putInt("top_bar_layout", topBarLayout).putInt("top_bar_bg", topBarBg)
+                    .putInt("side_bar_layout", sideBarLayout).putInt("side_bar_bg", sideBarBg)
+                    .putInt("side_bar_pos", sideBarPos).apply();
+            rebuildTopBarInPlace();
+            rebuildSideBarInPlace();
+            toast("Profile: " + profNames[pid]);
+        }, 0xFF2B3E4E));
+
         pSl.addView(sectionHeader(Strings.t("PREFERENCES BACKUP", "نسخ الإعدادات")));
         TextView expPrefsBtn = fullWidthButton(Strings.t("Export prefs.json", "تصدير ملف الإعدادات prefs.json"), 0xFF2B4652, COL_CYAN);
         expPrefsBtn.setOnClickListener(v -> {
@@ -6591,7 +6641,7 @@ public class MainActivity extends Activity {
         pSl.addView(resetPrefsBtn);
 
         new AlertDialog.Builder(this)
-                .setTitle(Strings.t("Preferences (v6.7.0)", "التفضيلات والإعدادات (v6.7.0)"))
+                .setTitle(Strings.t("Preferences (v7.1.0)", "التفضيلات والإعدادات (v7.1.0)"))
                 .setView(rootDlg)
                 .setPositiveButton(Strings.t("AR / EN", "تبديل اللغة"), (d, w) -> toggleLanguageKeepEditor())
                 .setNegativeButton(Strings.close(), null)
@@ -6793,6 +6843,187 @@ public class MainActivity extends Activity {
         recordLog("ACT", "Grease Pencil 2D -> " + (enable ? "ON" : "OFF"));
         toast(enable ? Strings.t("Grease Pencil Draw Mode ON", "تم تفعيل الرسم الحر (Grease Pencil)")
                      : Strings.t("Grease Pencil Draw Mode OFF", "تم إيقاف وضع الرسم الحر"));
+    }
+
+    /**
+     * v7.0.0: Visual GeoNodes Pipeline Builder dialog (`Input -> Noise -> Scatter -> Seed -> Output`).
+     */
+    private void showGeoNodesBuilderDialog() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(12), dp(8), dp(12), dp(6));
+
+        // Visual node chain banner
+        TextView chain = new TextView(this);
+        chain.setText("[Mesh] → [Noise Displace] → [Distribute] → [Output]");
+        chain.setTextColor(COL_CYAN);
+        chain.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.8f);
+        chain.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        chain.setGravity(Gravity.CENTER);
+        chain.setPadding(dp(8), dp(8), dp(8), dp(8));
+        chain.setBackground(roundBox(0xFF142129, dp(8), 0x662CE3F5));
+        box.addView(chain);
+
+        final int[] count = {48};
+        final float[] noise = {1.8f};
+        final int[] seed = {42};
+
+        final TextView cntLbl = smallLabel(Strings.t("Instance Count: 48", "عدد النسخ: 48"));
+        SeekBar cntBar = new SeekBar(this);
+        cntBar.setMax(120);
+        cntBar.setProgress(40);
+        cntBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar sb, int p, boolean fromUser) {
+                count[0] = 8 + p;
+                cntLbl.setText(Strings.t("Instance Count: ", "عدد النسخ: ") + count[0]);
+            }
+            @Override public void onStartTrackingTouch(SeekBar sb) {}
+            @Override public void onStopTrackingTouch(SeekBar sb) {}
+        });
+        box.addView(cntLbl);
+        box.addView(cntBar);
+
+        final TextView noiseLbl = smallLabel(Strings.t("Noise Displace: 1.8", "إزاحة الضوضاء: 1.8"));
+        SeekBar noiseBar = new SeekBar(this);
+        noiseBar.setMax(40);
+        noiseBar.setProgress(18);
+        noiseBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar sb, int p, boolean fromUser) {
+                noise[0] = p / 10f;
+                noiseLbl.setText(Strings.t("Noise Displace: ", "إزاحة الضوضاء: ")
+                        + String.format(Locale.ROOT, "%.1f", noise[0]));
+            }
+            @Override public void onStartTrackingTouch(SeekBar sb) {}
+            @Override public void onStopTrackingTouch(SeekBar sb) {}
+        });
+        box.addView(noiseLbl);
+        box.addView(noiseBar);
+
+        final TextView seedLbl = smallLabel(Strings.t("Random Seed: 42", "البذرة العشوائية: 42"));
+        SeekBar seedBar = new SeekBar(this);
+        seedBar.setMax(100);
+        seedBar.setProgress(42);
+        seedBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar sb, int p, boolean fromUser) {
+                seed[0] = Math.max(1, p);
+                seedLbl.setText(Strings.t("Random Seed: ", "البذرة العشوائية: ") + seed[0]);
+            }
+            @Override public void onStartTrackingTouch(SeekBar sb) {}
+            @Override public void onStopTrackingTouch(SeekBar sb) {}
+        });
+        box.addView(seedLbl);
+        box.addView(seedBar);
+
+        box.addView(smallLabel(Strings.t("Quick Presets", "قوالب جاهزة")));
+        String[] gnP = {Strings.t("Forest", "غابة"), Strings.t("Spiral", "حلزوني"),
+                        Strings.t("Crystal", "كريستال"), Strings.t("Canyon", "وادي")};
+        box.addView(buttonGrid(gnP, 4, idx -> {
+            final int p = idx;
+            runResultAndSync(() -> NativeBridge.runGeoNodesPreset(p));
+        }, 0xFF2B463C));
+
+        new AlertDialog.Builder(this)
+                .setTitle(Strings.t("GeoNodes Builder (v7.0.0)", "محرر العقد الهندسية (v7.0.0)"))
+                .setView(box)
+                .setPositiveButton(Strings.t("Execute Graph", "تنفيذ الشبكة"), (d, w) ->
+                        runResultAndSync(() -> NativeBridge.runGeoNodesLite(count[0], noise[0], seed[0])))
+                .setNegativeButton(Strings.close(), null)
+                .show();
+    }
+
+    /**
+     * v7.1.0: Visual Compositor Node Chain dialog (`Render -> Bloom -> SSAO -> FXAA -> ToneMap -> Vignette -> Output`).
+     */
+    private void showCompositorChainDialog() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(12), dp(8), dp(12), dp(6));
+
+        TextView chain = new TextView(this);
+        chain.setText("[Render] → [Bloom] → [SSAO] → [FXAA] → [Tone] → [Vig] → [Out]");
+        chain.setTextColor(0xFF9EFFCC);
+        chain.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.0f);
+        chain.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        chain.setGravity(Gravity.CENTER);
+        chain.setPadding(dp(6), dp(8), dp(6), dp(8));
+        chain.setBackground(roundBox(0xFF14241C, dp(8), 0x669EFFCC));
+        box.addView(chain);
+
+        final CheckBox cbBloom = new CheckBox(this);
+        cbBloom.setText(Strings.t("Bloom Node", "عقدة التوهّج Bloom"));
+        cbBloom.setTextColor(COL_TEXT);
+        cbBloom.setChecked(curBloomOn);
+        box.addView(cbBloom);
+
+        final CheckBox cbSsao = new CheckBox(this);
+        cbSsao.setText(Strings.t("SSAO Node", "عقدة الإطباق المحيطي SSAO"));
+        cbSsao.setTextColor(COL_TEXT);
+        cbSsao.setChecked(curSsaoOn);
+        box.addView(cbSsao);
+
+        final CheckBox cbFxaa = new CheckBox(this);
+        cbFxaa.setText(Strings.t("FXAA Anti-Alias Node", "عقدة تنعيم الحواف FXAA"));
+        cbFxaa.setTextColor(COL_TEXT);
+        cbFxaa.setChecked(curFxaaOn);
+        box.addView(cbFxaa);
+
+        final CheckBox cbVig = new CheckBox(this);
+        cbVig.setText(Strings.t("Vignette Node", "عقدة تعتيم الأطراف Vignette"));
+        cbVig.setTextColor(COL_TEXT);
+        cbVig.setChecked(curVig > 0.05f);
+        box.addView(cbVig);
+
+        final float[] exp = {curPpExp};
+        final TextView expLbl = smallLabel(Strings.t("Exposure: ", "التعريض: ")
+                + String.format(Locale.ROOT, "%.2f", exp[0]));
+        SeekBar expBar = new SeekBar(this);
+        expBar.setMax(210);
+        expBar.setProgress(Math.max(0, Math.min(210, Math.round((exp[0] - 0.4f) * 100f))));
+        expBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar sb, int p, boolean fromUser) {
+                exp[0] = 0.4f + (p / 100f);
+                expLbl.setText(Strings.t("Exposure: ", "التعريض: ")
+                        + String.format(Locale.ROOT, "%.2f", exp[0]));
+            }
+            @Override public void onStartTrackingTouch(SeekBar sb) {}
+            @Override public void onStopTrackingTouch(SeekBar sb) {}
+        });
+        box.addView(expLbl);
+        box.addView(expBar);
+
+        final int[] tm = {curToneMap};
+        String[] tmNames = {"None", "ACES", "AgX"};
+        box.addView(smallLabel(Strings.t("Tone Mapping Node", "عقدة تحويل الألوان")));
+        final TextView[] tmBtns = new TextView[3];
+        LinearLayout tmRow = new LinearLayout(this);
+        for (int i = 0; i < 3; i++) {
+            final int ti = i;
+            TextView b = chipButton(tmNames[i], tm[0] == ti ? COL_ORANGE : COL_BTN,
+                    tm[0] == ti ? 0xFF1A1B1E : Color.WHITE);
+            b.setOnClickListener(v -> {
+                tm[0] = ti;
+                for (int k = 0; k < 3; k++) {
+                    tmBtns[k].setBackground(roundBox(k == ti ? COL_ORANGE : COL_BTN, dp(6), 0x33FFFFFF));
+                    tmBtns[k].setTextColor(k == ti ? 0xFF1A1B1E : Color.WHITE);
+                }
+            });
+            tmBtns[i] = b;
+            tmRow.addView(b, rowLp(1f));
+        }
+        box.addView(tmRow);
+
+        new AlertDialog.Builder(this)
+                .setTitle(Strings.t("Compositor Nodes (v7.1.0)", "عقد المعالجة اللاحقة (v7.1.0)"))
+                .setView(box)
+                .setPositiveButton(Strings.t("Apply Chain", "تطبيق العقد"), (d, w) -> {
+                    final boolean b = cbBloom.isChecked(), s = cbSsao.isChecked(),
+                            f = cbFxaa.isChecked(), vg = cbVig.isChecked();
+                    final float ex = exp[0];
+                    final int t = tm[0];
+                    runResultAndSync(() -> NativeBridge.applyCompositorChain(b, s, f, vg, ex, t));
+                })
+                .setNegativeButton(Strings.close(), null)
+                .show();
     }
 
     private void applyUiTheme(int tid) {
