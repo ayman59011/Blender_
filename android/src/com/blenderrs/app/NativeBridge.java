@@ -303,6 +303,9 @@ public final class NativeBridge {
     public static native String addHairCurves(int strands, float length);
     public static native String applySoftBodyBounce(float intensity);
 
+    // v7.4.0: Viewport Style (0=Blender, 1=Roblox Studio)
+    public static native String setViewportStyle(int style);
+
     public static native void undo();
     public static native void redo();
     public static native void onTrimMemory(int level);

@@ -197,7 +197,7 @@ pub struct Renderer {
     grid_vao: GLuint,
     grid_vbo: GLuint,
     grid_count: GLsizei,
-    last_grid_up_axis: Option<UpAxis>,
+    last_grid_up_axis: Option<(UpAxis, i32)>,
 
     gizmo_vao: GLuint,
     gizmo_vbo: GLuint,
@@ -970,38 +970,59 @@ fn push_diamond(buf: &mut Vec<f32>, c: Vec3, r: f32, color: [f32; 4]) {
     }
 }
 
-fn build_grid_data(up_axis: UpAxis) -> Vec<f32> {
+fn build_grid_data(up_axis: UpAxis, style: i32) -> Vec<f32> {
     let mut data = Vec::new();
-    let half = 16i32;
-    let minor = [0.32, 0.32, 0.34, 0.45];
-    let major = [0.42, 0.42, 0.45, 0.65];
+    let half = 64i32;
+    let is_roblox = style == 1;
+    let minor = if is_roblox {
+        [0.44, 0.48, 0.54, 0.55]
+    } else {
+        [0.34, 0.35, 0.38, 0.42]
+    };
+    let major = if is_roblox {
+        [0.28, 0.32, 0.38, 0.80]
+    } else {
+        [0.46, 0.48, 0.52, 0.68]
+    };
+    let x_col = [0.88, 0.25, 0.25, 0.90];
+    let z_col = [0.26, 0.52, 0.94, 0.90];
+    let y_col = [0.34, 0.86, 0.28, 0.90];
+
+    let max_r = half as f32;
+    let seg_step = 4i32;
+
+    let push_faded_axis = |d: &mut Vec<f32>, is_u: bool, fixed: f32, base: [f32; 4]| {
+        let mut s = -half;
+        while s < half {
+            let s0 = s as f32;
+            let s1 = (s + seg_step).min(half) as f32;
+            let r0 = (fixed * fixed + s0 * s0).sqrt();
+            let r1 = (fixed * fixed + s1 * s1).sqrt();
+            let f0 = (1.0 - (r0 / max_r).clamp(0.0, 1.0)).powf(2.0);
+            let f1 = (1.0 - (r1 / max_r).clamp(0.0, 1.0)).powf(2.0);
+            if f0 > 0.004 || f1 > 0.004 {
+                let (p0, p1) = match (up_axis, is_u) {
+                    (UpAxis::YUp, true) => (Vec3::new(s0, 0.0, fixed), Vec3::new(s1, 0.0, fixed)),
+                    (UpAxis::YUp, false) => (Vec3::new(fixed, 0.0, s0), Vec3::new(fixed, 0.0, s1)),
+                    (UpAxis::ZUp, true) => (Vec3::new(s0, fixed, 0.0), Vec3::new(s1, fixed, 0.0)),
+                    (UpAxis::ZUp, false) => (Vec3::new(fixed, s0, 0.0), Vec3::new(fixed, s1, 0.0)),
+                };
+                d.extend_from_slice(&[p0.x, p0.y, p0.z, base[0], base[1], base[2], base[3] * f0]);
+                d.extend_from_slice(&[p1.x, p1.y, p1.z, base[0], base[1], base[2], base[3] * f1]);
+            }
+            s += seg_step;
+        }
+    };
+
     for i in -half..=half {
         let f = i as f32;
         if i == 0 {
-            match up_axis {
-                UpAxis::YUp => {
-                    push_line(&mut data, Vec3::new(-half as f32, 0.0, 0.0), Vec3::new(half as f32, 0.0, 0.0), [0.85, 0.25, 0.25, 0.85]);
-                    push_line(&mut data, Vec3::new(0.0, 0.0, -half as f32), Vec3::new(0.0, 0.0, half as f32), [0.28, 0.50, 0.90, 0.85]);
-                }
-                UpAxis::ZUp => {
-                    push_line(&mut data, Vec3::new(-half as f32, 0.0, 0.0), Vec3::new(half as f32, 0.0, 0.0), [0.85, 0.25, 0.25, 0.85]);
-                    push_line(&mut data, Vec3::new(0.0, -half as f32, 0.0), Vec3::new(0.0, half as f32, 0.0), [0.34, 0.84, 0.28, 0.85]);
-                }
-            }
+            push_faded_axis(&mut data, true, 0.0, x_col);
+            push_faded_axis(&mut data, false, 0.0, if up_axis == UpAxis::YUp { z_col } else { y_col });
         } else {
             let c = if i % 4 == 0 { major } else { minor };
-            let fade = 1.0 - (f.abs() / (half as f32 + 2.0)).powi(2);
-            let cf = [c[0], c[1], c[2], c[3] * fade];
-            match up_axis {
-                UpAxis::YUp => {
-                    push_line(&mut data, Vec3::new(f, 0.0, -half as f32), Vec3::new(f, 0.0, half as f32), cf);
-                    push_line(&mut data, Vec3::new(-half as f32, 0.0, f), Vec3::new(half as f32, 0.0, f), cf);
-                }
-                UpAxis::ZUp => {
-                    push_line(&mut data, Vec3::new(f, -half as f32, 0.0), Vec3::new(f, half as f32, 0.0), cf);
-                    push_line(&mut data, Vec3::new(-half as f32, f, 0.0), Vec3::new(half as f32, f, 0.0), cf);
-                }
-            }
+            push_faded_axis(&mut data, true, f, c);
+            push_faded_axis(&mut data, false, f, c);
         }
     }
     data
@@ -1411,7 +1432,7 @@ impl Renderer {
         let mut bg_vao = 0;
         unsafe { glGenVertexArrays(1, &mut bg_vao) };
 
-        let grid_data = build_grid_data(UpAxis::YUp);
+        let grid_data = build_grid_data(UpAxis::YUp, 0);
         let (grid_vao, grid_vbo, grid_count) = create_line_vao(&grid_data);
 
         let gizmo_data = build_gizmo_data(ToolMode::Move, GizmoHandle::None);
@@ -1474,7 +1495,7 @@ impl Renderer {
             grid_vao,
             grid_vbo,
             grid_count,
-            last_grid_up_axis: Some(UpAxis::YUp),
+            last_grid_up_axis: Some((UpAxis::YUp, 0)),
             gizmo_vao,
             gizmo_vbo,
             gizmo_count,
@@ -2243,17 +2264,22 @@ impl Renderer {
             }
 
             // Bind offscreen Post-Process FBO (or default framebuffer on fallback)
+            let (bg_top_eff, bg_bot_eff) = if engine.viewport_style == 1 {
+                ([0.38, 0.65, 0.94], [0.84, 0.92, 0.98])
+            } else {
+                (bg_top, bg_bot)
+            };
             glBindFramebuffer(GL_FRAMEBUFFER, if use_pp { self.pp_fbo } else { 0 });
             glViewport(0, 0, w, h);
-            glClearColor(bg_bot[0], bg_bot[1], bg_bot[2], 1.0);
+            glClearColor(bg_bot_eff[0], bg_bot_eff[1], bg_bot_eff[2], 1.0);
             glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
             // 1. Background (Studio / Procedural Sky / HDRI / Transparent)
             glDisable(GL_DEPTH_TEST);
             glDepthMask(GL_FALSE);
             glUseProgram(self.bg_prog.id);
-            glUniform3f(self.bg_prog.u_top, bg_top[0], bg_top[1], bg_top[2]);
-            glUniform3f(self.bg_prog.u_bottom, bg_bot[0], bg_bot[1], bg_bot[2]);
+            glUniform3f(self.bg_prog.u_top, bg_top_eff[0], bg_top_eff[1], bg_top_eff[2]);
+            glUniform3f(self.bg_prog.u_bottom, bg_bot_eff[0], bg_bot_eff[1], bg_bot_eff[2]);
             glUniform1i(self.bg_prog.u_env_mode, engine.env.env_mode as i32);
             glUniform3f(self.bg_prog.u_sun_dir, light_dir.x, light_dir.y, light_dir.z);
             glUniform1f(self.bg_prog.u_turbidity, engine.env.sky.turbidity);
@@ -2278,10 +2304,11 @@ impl Renderer {
             glDepthMask(GL_TRUE);
             glEnable(GL_DEPTH_TEST);
 
-            // 2. Dynamic Y-Up / Z-Up floor grid (cached)
+            // 2. Dynamic infinite horizon floor grid (cached by up_axis + viewport_style)
             if engine.show_grid {
-                if self.last_grid_up_axis != Some(engine.camera.up_axis) {
-                    let gdata = build_grid_data(engine.camera.up_axis);
+                let grid_key = (engine.camera.up_axis, engine.viewport_style);
+                if self.last_grid_up_axis != Some(grid_key) {
+                    let gdata = build_grid_data(engine.camera.up_axis, engine.viewport_style);
                     glBindBuffer(GL_ARRAY_BUFFER, self.grid_vbo);
                     glBufferData(
                         GL_ARRAY_BUFFER,
@@ -2290,7 +2317,7 @@ impl Renderer {
                         GL_DYNAMIC_DRAW,
                     );
                     self.grid_count = (gdata.len() / 7) as GLsizei;
-                    self.last_grid_up_axis = Some(engine.camera.up_axis);
+                    self.last_grid_up_axis = Some(grid_key);
                 }
                 glUseProgram(self.line_prog.id);
                 glUniformMatrix4fv(self.line_prog.u_mvp, 1, GL_FALSE, vp.m.as_ptr());
@@ -2847,7 +2874,7 @@ impl Renderer {
             // 5. Corner Axis Orientation Triad + X/Y/Z labels
             let triad_size = ((w.min(h) as f32) * 0.14).clamp(96.0, 184.0) as GLsizei;
             let pad = 28 as GLsizei;
-            glViewport(w - triad_size - pad, h - triad_size - (pad * 4), triad_size, triad_size);
+            glViewport(w - triad_size - pad, h - triad_size - (pad * 10), triad_size, triad_size);
             let mut view_rot = engine.camera.view_matrix();
             view_rot.m[12] = 0.0;
             view_rot.m[13] = 0.0;

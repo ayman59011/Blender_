@@ -1856,4 +1856,14 @@ mod tests {
         let s_msg = eng.apply_soft_body_bounce(0.3).expect("soft body");
         assert!(s_msg.contains("Soft Body"), "{s_msg}");
     }
+
+    #[test]
+    fn test_v74_viewport_style() {
+        use crate::engine::Engine;
+
+        let mut eng = Engine::default();
+        assert_eq!(eng.viewport_style, 0); // Blender default
+        eng.viewport_style = 1; // Roblox Studio
+        assert_eq!(eng.viewport_style, 1);
+    }
 }

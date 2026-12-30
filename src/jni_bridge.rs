@@ -3002,3 +3002,24 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_applySoftBodyBounce(
     });
     unsafe { new_jstring(env, &msg) }
 }
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_setViewportStyle(
+    env: JNIEnv,
+    _cls: JClass,
+    style: JInt,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let s = if style == 1 { 1 } else { 0 };
+        app.engine.viewport_style = s;
+        let label = if s == 1 {
+            "Viewport Style: Roblox Studio"
+        } else {
+            "Viewport Style: Blender"
+        };
+        app.engine.status_message = label.to_string();
+        app.engine.mark_dirty();
+        label.to_string()
+    });
+    unsafe { new_jstring(env, &msg) }
+}

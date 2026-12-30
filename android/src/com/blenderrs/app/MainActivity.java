@@ -330,6 +330,7 @@ public class MainActivity extends Activity {
     private final java.util.ArrayList<String> appLogs = new java.util.ArrayList<>();
     private String lastLoggedStatus = "";
     private int curLightCycle = 0;
+    private int curViewportStyle = 0; // 0=Blender, 1=Roblox Studio
     private TextView topLightBtn;
 
     private static final float[][] COLOR_SWATCHES = new float[][]{
@@ -360,6 +361,7 @@ public class MainActivity extends Activity {
         sideBarLayout = uiPrefs.getInt("side_bar_layout", 0);
         sideBarBg = uiPrefs.getInt("side_bar_bg", 0);
         sideBarPos = uiPrefs.getInt("side_bar_pos", 0);
+        curViewportStyle = uiPrefs.getInt("viewport_style", 0);
         boolean skipHomeOnce = uiPrefs.getBoolean("skip_home_once", false);
         if (skipHomeOnce) {
             uiPrefs.edit().putBoolean("skip_home_once", false).apply();
@@ -1273,6 +1275,23 @@ public class MainActivity extends Activity {
                 runAndSync(NativeBridge::cycleLight);
             });
             topCompactSubRow.addView(topLightBtn);
+
+            final TextView vpStyleBtn = chipButton(
+                    curViewportStyle == 1 ? "Roblox" : "Blender",
+                    curViewportStyle == 1 ? 0xFF1E88E5 : 0xFF3A3F4B,
+                    Color.WHITE);
+            vpStyleBtn.setOnClickListener(v -> {
+                curViewportStyle = (curViewportStyle == 0) ? 1 : 0;
+                getSharedPreferences("bmrs_prefs", MODE_PRIVATE).edit()
+                        .putInt("viewport_style", curViewportStyle).apply();
+                String lbl = (curViewportStyle == 1) ? "Roblox" : "Blender";
+                vpStyleBtn.setText(lbl);
+                vpStyleBtn.setBackground(roundBox(
+                        curViewportStyle == 1 ? 0xFF1E88E5 : 0xFF3A3F4B, dp(6), 0x44FFFFFF));
+                setTopGroupLabel(2, curViewportStyle == 1 ? "Rblx" : "Blnd");
+                runResultAndSync(() -> NativeBridge.setViewportStyle(curViewportStyle));
+            });
+            topCompactSubRow.addView(vpStyleBtn);
         }
         syncState();
     }
@@ -6015,7 +6034,7 @@ public class MainActivity extends Activity {
         card.addView(title);
 
         TextView sub = new TextView(this);
-        sub.setText(Strings.t("Pure Rust 3D Editor · v7.3.0", "محرر ثلاثي الأبعاد بـ Rust · v7.3.0"));
+        sub.setText(Strings.t("Pure Rust 3D Editor · v7.4.0", "محرر ثلاثي الأبعاد بـ Rust · v7.4.0"));
         sub.setTextColor(COL_MUTED);
         sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         sub.setPadding(0, dp(4), 0, dp(18));
@@ -6518,6 +6537,28 @@ public class MainActivity extends Activity {
         vpRow.addView(orthoCfgBtn, rowLp(1f));
         pVp.addView(vpRow);
 
+        pVp.addView(smallLabel(Strings.t("Viewport Style (v7.4)", "نمط منطقة المعاينة (v7.4)")));
+        LinearLayout vpStyleRow = new LinearLayout(this);
+        final TextView[] vpStyleBtns = new TextView[2];
+        String[] vpStyleLabels = {Strings.t("Blender Horizon", "Blender لانهائي"), Strings.t("Roblox Studio", "Roblox Studio")};
+        for (int i = 0; i < 2; i++) {
+            final int st = i;
+            TextView sb = chipButton(vpStyleLabels[i], curViewportStyle == st ? COL_ORANGE : COL_BTN,
+                    curViewportStyle == st ? 0xFF1A1B1E : Color.WHITE);
+            sb.setOnClickListener(v -> {
+                curViewportStyle = st;
+                prefs.edit().putInt("viewport_style", st).apply();
+                for (int k = 0; k < 2; k++) {
+                    vpStyleBtns[k].setBackground(roundBox(k == st ? COL_ORANGE : COL_BTN, dp(6), 0x33FFFFFF));
+                    vpStyleBtns[k].setTextColor(k == st ? 0xFF1A1B1E : Color.WHITE);
+                }
+                runResultAndSync(() -> NativeBridge.setViewportStyle(st));
+            });
+            vpStyleBtns[i] = sb;
+            vpStyleRow.addView(sb, rowLp(1f));
+        }
+        pVp.addView(vpStyleRow);
+
         // --- TAB 3: EDIT / PAINT ---
         LinearLayout pEp = tabPanels[3];
         pEp.addView(sectionHeader(Strings.t("WEIGHT PAINT BRUSH", "فرشاة رسم الأوزان")));
@@ -6851,6 +6892,9 @@ public class MainActivity extends Activity {
         boolean enable = !greasePencilView.isDrawEnabled();
         greasePencilView.setDrawEnabled(enable);
         greasePencilBar.setVisibility(enable ? View.VISIBLE : View.GONE);
+        if (leftRailView != null) {
+            leftRailView.setVisibility(enable ? View.GONE : View.VISIBLE);
+        }
         if (enable && rightDrawer != null) {
             rightDrawer.setVisibility(View.GONE);
             if (panelToggleBtn != null && topBarLayout != 1) panelToggleBtn.setText(Strings.inspector());

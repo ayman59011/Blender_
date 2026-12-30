@@ -138,6 +138,8 @@ pub struct Engine {
     pub axis: AxisConstraint,
     pub light_preset: LightPreset,
     pub show_grid: bool,
+    /// v7.4.0: `0 = Blender` (infinite dark horizon grid), `1 = Roblox Studio` (bright sky + baseplate grid).
+    pub viewport_style: i32,
     pub show_uv_checker: bool,
     pub transform_space: TransformSpace,
     pub multi_select_mode: bool,
@@ -220,6 +222,7 @@ impl Default for Engine {
             axis: AxisConstraint::All,
             light_preset: LightPreset::Studio,
             show_grid: true,
+            viewport_style: 0,
             show_uv_checker: false,
             transform_space: TransformSpace::World,
             multi_select_mode: false,
