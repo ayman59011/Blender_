@@ -317,6 +317,7 @@ public class MainActivity extends Activity {
     private int sideCompactOpenGroup = -1; // -1=None, 0=Tool, 1=Axis
     private int imeBottomPx = 0;
     private final TextView[] topCompactGroupBtns = new TextView[3];
+    private final String[] topCompactGroupLabels = {"OBJ", "Solid", "View"};
     private LinearLayout topCompactSubRow;
     private TextView compactSelBtn, compactAxisBtn;
     private LinearLayout compactSelList, compactAxisList;
@@ -500,10 +501,8 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * v6.2.0: 2-stage Splash Screen on pure white (#FFFFFF) background.
-     * Stage 1 (3000 ms): Centered transparent app logo.
-     * Stage 2 (4000 ms): Plays res/raw/splash_video.mp4 (if bundled) with no loop,
-     * stopping cleanly on its final frame before entering the app.
+     * v6.4.0: Single-stage 6-second Splash Screen on pure white (#FFFFFF) background.
+     * Displays only the centered transparent BR app logo (no video).
      */
     private void showTwoStageSplash(final FrameLayout root) {
         final FrameLayout splash = new FrameLayout(this);
@@ -512,15 +511,16 @@ public class MainActivity extends Activity {
         splash.setFocusable(true);
         splash.setElevation(dp(40));
 
-        // Stage 1: Centered transparent logo on white background (3 seconds)
-        final android.widget.ImageView logoIv = buildTransparentLogoView(148);
-        FrameLayout.LayoutParams logoLp = new FrameLayout.LayoutParams(dp(148), dp(148));
+        final android.widget.ImageView logoIv = buildTransparentLogoView(172);
+        FrameLayout.LayoutParams logoLp = new FrameLayout.LayoutParams(dp(172), dp(172));
         logoLp.gravity = Gravity.CENTER;
         logoIv.setAlpha(0f);
-        logoIv.setScaleX(0.88f);
-        logoIv.setScaleY(0.88f);
+        logoIv.setScaleX(0.86f);
+        logoIv.setScaleY(0.86f);
         splash.addView(logoIv, logoLp);
-        logoIv.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(450).start();
+        logoIv.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(600)
+                .withEndAction(() -> logoIv.animate().scaleX(1.06f).scaleY(1.06f).setDuration(5100).start())
+                .start();
 
         root.addView(splash, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -528,67 +528,15 @@ public class MainActivity extends Activity {
 
         final Runnable finishSplash = () -> {
             if (splash.getParent() == null) return;
-            splash.animate().alpha(0f).setDuration(220).withEndAction(() -> {
+            splash.animate().alpha(0f).setDuration(260).withEndAction(() -> {
                 if (splash.getParent() instanceof ViewGroup) {
                     ((ViewGroup) splash.getParent()).removeView(splash);
                 }
             }).start();
         };
 
-        // Transition after 3 seconds to Stage 2 (4 seconds video / intro)
-        animHandler.postDelayed(() -> {
-            if (splash.getParent() == null) return;
-            int vidId = getResources().getIdentifier("splash_video", "raw", getPackageName());
-            if (vidId != 0) {
-                splash.removeAllViews();
-                final android.widget.VideoView vv = new android.widget.VideoView(this);
-                vv.setBackgroundColor(Color.WHITE);
-                FrameLayout.LayoutParams vlp = new FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT);
-                vlp.gravity = Gravity.CENTER;
-                splash.addView(vv, vlp);
-
-                final android.net.Uri uri = android.net.Uri.parse(
-                        "android.resource://" + getPackageName() + "/" + vidId);
-                vv.setVideoURI(uri);
-                vv.setOnPreparedListener(mp -> {
-                    mp.setLooping(false);
-                    vv.setBackgroundColor(Color.TRANSPARENT);
-                    vv.start();
-                });
-                // Stop on final frame without looping and enter app
-                vv.setOnCompletionListener(mp -> {
-                    try { mp.pause(); } catch (Throwable ignored) {}
-                    finishSplash.run();
-                });
-                vv.setOnErrorListener((mp, what, extra) -> {
-                    finishSplash.run();
-                    return true;
-                });
-                // Sync guard slightly above the 4.011s MP4 duration so it never clips early
-                animHandler.postDelayed(finishSplash, 4500);
-            } else {
-                // Clean 4-second white brand reveal until custom splash_video.mp4 is provided
-                final android.widget.ProgressBar bar = new android.widget.ProgressBar(
-                        this, null, android.R.attr.progressBarStyleHorizontal);
-                bar.setMax(100);
-                bar.setProgress(0);
-                bar.setProgressTintList(android.content.res.ColorStateList.valueOf(COL_ORANGE));
-                bar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0xFFE0E0E0));
-                FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(dp(180), dp(4));
-                blp.gravity = Gravity.CENTER;
-                blp.topMargin = dp(104);
-                splash.addView(bar, blp);
-
-                android.animation.ObjectAnimator prog = android.animation.ObjectAnimator.ofInt(bar, "progress", 0, 100);
-                prog.setDuration(4000);
-                prog.setInterpolator(new android.view.animation.LinearInterpolator());
-                prog.start();
-                logoIv.animate().scaleX(1.06f).scaleY(1.06f).setDuration(3800).start();
-                animHandler.postDelayed(finishSplash, 4000);
-            }
-        }, 3000);
+        // Hold for exactly 6 seconds then enter the app directly
+        animHandler.postDelayed(finishSplash, 6000);
     }
 
     private void applyChromeDir(View v) {
@@ -1025,9 +973,10 @@ public class MainActivity extends Activity {
     private void toggleInspectorDrawer() {
         boolean show = rightDrawer.getVisibility() != View.VISIBLE;
         rightDrawer.setVisibility(show ? View.VISIBLE : View.GONE);
-        if (panelToggleBtn != null) {
-            panelToggleBtn.setText(show ? (topBarLayout == 1 ? "✕" : Strings.close())
-                    : (topBarLayout == 1 ? "▤" : Strings.inspector()));
+        if (panelToggleBtn != null && topBarLayout != 1) {
+            panelToggleBtn.setText(show ? Strings.close() : Strings.inspector());
+        } else if (panelToggleBtn != null) {
+            panelToggleBtn.setBackground(roundBox(show ? 0xFF2E7D32 : COL_ORANGE, dp(6), 0x44FFFFFF));
         }
         if (show) {
             lastOutlinerSignature = "";
@@ -1035,18 +984,48 @@ public class MainActivity extends Activity {
         }
     }
 
-    private TextView compactTopBtn(String label, int bg, int fg) {
+    private TextView compactTopBtn(String label, int bg, int fg, float weight) {
         TextView b = chipButton(label, bg, fg);
-        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 8.8f);
         b.setGravity(Gravity.CENTER);
-        b.setPadding(dp(2), dp(8), dp(2), dp(8));
-        b.setMinHeight(dp(36));
+        b.setSingleLine(true);
+        b.setPadding(dp(2), dp(5), dp(2), dp(5));
+        b.setMinHeight(dp(30));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                0, dp(30), weight);
         lp.leftMargin = dp(1);
         lp.rightMargin = dp(1);
         b.setLayoutParams(lp);
         return b;
+    }
+
+    private TextView compactTopIconBtn(int drawableRes, int bg) {
+        TextView b = new TextView(this);
+        b.setBackground(roundBox(bg, dp(6), 0x33FFFFFF));
+        b.setGravity(Gravity.CENTER);
+        b.setPadding(0, 0, 0, 0);
+        android.graphics.drawable.Drawable d = getDrawable(drawableRes);
+        if (d != null) {
+            d = d.mutate();
+            int s = dp(17);
+            d.setBounds(0, 0, s, s);
+            b.setCompoundDrawables(null, d, null, null);
+        }
+        b.setPadding(dp(1), dp(6), dp(1), dp(0));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                0, dp(30), 0.78f);
+        lp.leftMargin = dp(1);
+        lp.rightMargin = dp(1);
+        b.setLayoutParams(lp);
+        return b;
+    }
+
+    private void setTopGroupLabel(int gi, String label) {
+        if (gi < 0 || gi > 2) return;
+        topCompactGroupLabels[gi] = label;
+        if (topCompactGroupBtns[gi] != null) {
+            topCompactGroupBtns[gi].setText(label);
+        }
     }
 
     private View buildTopBarCompact10() {
@@ -1058,13 +1037,13 @@ public class MainActivity extends Activity {
         barBox.setOrientation(LinearLayout.HORIZONTAL);
         barBox.setGravity(Gravity.CENTER_VERTICAL);
         styleBarContainer(barBox, topBarBg, 10);
-        barBox.setPadding(dp(5), dp(4), dp(5), dp(4));
+        barBox.setPadding(dp(4), dp(3), dp(4), dp(3));
 
-        // Always keep transparent app logo clearly visible on the left side (LTR anchor)
+        // Larger, clearer transparent BR app logo anchored on the left
         barBox.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
-        android.widget.ImageView logoIv = buildTransparentLogoView(28);
-        LinearLayout.LayoutParams logoLp = new LinearLayout.LayoutParams(dp(28), dp(28));
-        logoLp.rightMargin = dp(4);
+        android.widget.ImageView logoIv = buildTransparentLogoView(40);
+        LinearLayout.LayoutParams logoLp = new LinearLayout.LayoutParams(dp(40), dp(40));
+        logoLp.rightMargin = dp(5);
         barBox.addView(logoIv, logoLp);
 
         LinearLayout row = new LinearLayout(this);
@@ -1072,50 +1051,48 @@ public class MainActivity extends Activity {
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setLayoutDirection(Strings.isArabic() ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
 
-        // 1. Inspector
+        // 1. Inspector (crisp vector icon)
         boolean inspOpen = rightDrawer != null && rightDrawer.getVisibility() == View.VISIBLE;
-        panelToggleBtn = compactTopBtn(inspOpen ? "✕" : "▤", COL_ORANGE, 0xFF1A1B1E);
-        panelToggleBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        panelToggleBtn = compactTopIconBtn(R.drawable.ic_tb_inspector, inspOpen ? 0xFF2E7D32 : COL_ORANGE);
         panelToggleBtn.setOnClickListener(v -> toggleInspectorDrawer());
         row.addView(panelToggleBtn);
 
-        // 2. File
-        TextView fileBtn = compactTopBtn("📁", 0xFF4D3B6E, 0xFFFFE7C2);
+        // 2. File (crisp folder vector icon)
+        TextView fileBtn = compactTopIconBtn(R.drawable.ic_tb_file, 0xFF4D3B6E);
         fileBtn.setOnClickListener(v -> showFileMenuDialog());
         row.addView(fileBtn);
 
-        // 3. Home
-        TextView homeBtn = compactTopBtn("⌂", 0xFF334A66, Color.WHITE);
+        // 3. Home (crisp home vector icon)
+        TextView homeBtn = compactTopIconBtn(R.drawable.ic_tb_home, 0xFF334A66);
         homeBtn.setOnClickListener(v -> showHomeScreen(true));
         row.addView(homeBtn);
 
-        // 4. Undo
-        undoBtn = compactTopBtn("↶", COL_BTN, COL_TEXT);
+        // 4. Undo (WORD instead of arrow icon)
+        undoBtn = compactTopBtn(Strings.undo(), COL_BTN, COL_TEXT, 1.05f);
         undoBtn.setOnClickListener(v -> runAndSync(NativeBridge::undo));
         row.addView(undoBtn);
 
-        // 5. Redo
-        redoBtn = compactTopBtn("↷", COL_BTN, COL_TEXT);
+        // 5. Redo (WORD instead of arrow icon)
+        redoBtn = compactTopBtn(Strings.redo(), COL_BTN, COL_TEXT, 1.05f);
         redoBtn.setOnClickListener(v -> runAndSync(NativeBridge::redo));
         row.addView(redoBtn);
 
-        // 6. Snap
-        snapBtn = compactTopBtn("⊞", COL_BTN, COL_TEXT);
+        // 6. Snap (crisp magnet vector icon)
+        snapBtn = compactTopIconBtn(R.drawable.ic_tb_snap, COL_BTN);
         snapBtn.setOnClickListener(v -> runAndSync(() ->
                 NativeBridge.setSnapSettings(!curSnapEnabled, curSnapMove, curSnapRot, curSnapScale)));
         snapBtn.setOnLongClickListener(v -> { showSnapDialog(); return true; });
         row.addView(snapBtn);
 
-        // 7. World/Local
-        spaceBtn = compactTopBtn("🌐", COL_BTN, COL_TEXT);
+        // 7. World/Local (crisp globe vector icon)
+        spaceBtn = compactTopIconBtn(R.drawable.ic_tb_world, COL_BTN);
         spaceBtn.setOnClickListener(v -> runAndSync(() -> NativeBridge.setTransformSpace(curSpace == 0 ? 1 : 0)));
         row.addView(spaceBtn);
 
-        // 8, 9, 10: Three dropdown group buttons (turn GREEN when open!)
-        String[] gIcons = {"◫", "◐", "◉"};
+        // 8, 9, 10: Three dropdown group buttons showing SELECTED option label; GREEN when open!
         for (int g = 0; g < 3; g++) {
             final int gi = g;
-            TextView gb = compactTopBtn(gIcons[g], COL_BTN, COL_TEXT);
+            TextView gb = compactTopBtn(topCompactGroupLabels[g], COL_BTN, COL_TEXT, 1.0f);
             gb.setTypeface(Typeface.DEFAULT_BOLD);
             gb.setOnClickListener(v -> toggleTopCompactGroup(gi));
             topCompactGroupBtns[g] = gb;
@@ -1171,6 +1148,7 @@ public class MainActivity extends Activity {
                         active ? 0xFF2E7D32 : COL_BTN, dp(6),
                         active ? 0xFF81C784 : 0x33FFFFFF));
                 topCompactGroupBtns[i].setTextColor(active ? Color.WHITE : COL_TEXT);
+                topCompactGroupBtns[i].setText(topCompactGroupLabels[i]);
             }
         }
         applySafeInsets();
@@ -1179,9 +1157,13 @@ public class MainActivity extends Activity {
     private void populateTopCompactSubRow(int gi) {
         if (gi == 0) {
             // Group 1: OBJ, UV, SHD, CRV (Graph)
+            final String[] mShort = {"OBJ", "EDT", "SCL", "WGT", "POS"};
             modeToggleBtn = chipButton(Strings.modeObj(), COL_BTN, COL_TEXT);
-            modeToggleBtn.setOnClickListener(v ->
-                    runResultAndSync(() -> NativeBridge.setInteractionMode((curMode + 1) % 5)));
+            modeToggleBtn.setOnClickListener(v -> {
+                int next = (curMode + 1) % 5;
+                setTopGroupLabel(0, mShort[next]);
+                runResultAndSync(() -> NativeBridge.setInteractionMode(next));
+            });
             topCompactSubRow.addView(modeToggleBtn);
 
             uvToggleBtn = chipButton(Strings.uvBtn(), COL_BTN, COL_CYAN);
@@ -1189,6 +1171,7 @@ public class MainActivity extends Activity {
                 boolean show = uvOverlayPanel.getVisibility() != View.VISIBLE;
                 uvOverlayPanel.setVisibility(show ? View.VISIBLE : View.GONE);
                 highlightChip(uvToggleBtn, show);
+                setTopGroupLabel(0, show ? "UV" : mShort[Math.max(0, Math.min(4, curMode))]);
                 if (show) refreshUvEditor();
             });
             topCompactSubRow.addView(uvToggleBtn);
@@ -1198,6 +1181,7 @@ public class MainActivity extends Activity {
                 boolean show = shaderOverlayPanel.getVisibility() != View.VISIBLE;
                 shaderOverlayPanel.setVisibility(show ? View.VISIBLE : View.GONE);
                 highlightChip(shdToggleBtn, show);
+                setTopGroupLabel(0, show ? "SHD" : mShort[Math.max(0, Math.min(4, curMode))]);
                 if (show) refreshShaderGraph();
             });
             topCompactSubRow.addView(shdToggleBtn);
@@ -1207,6 +1191,7 @@ public class MainActivity extends Activity {
                 boolean show = graphOverlayPanel.getVisibility() != View.VISIBLE;
                 graphOverlayPanel.setVisibility(show ? View.VISIBLE : View.GONE);
                 highlightChip(graphToggleBtn, show);
+                setTopGroupLabel(0, show ? "GRF" : mShort[Math.max(0, Math.min(4, curMode))]);
                 if (show) refreshGraphEditor();
             });
             topCompactSubRow.addView(graphToggleBtn);
@@ -1216,21 +1201,30 @@ public class MainActivity extends Activity {
                     Strings.shadeWire(), Strings.shadeSolid(), Strings.shadeMat(),
                     Strings.shadeXRay(), Strings.shadeClay(), Strings.shadeChrome()
             };
+            String[] shadeShort = {"Wire", "Solid", "Mat", "XRay", "Clay", "Chrm"};
             for (int i = 0; i < shadeNames.length; i++) {
                 final int mode = i;
                 TextView b = chipButton(shadeNames[i], COL_BTN, COL_TEXT);
-                b.setOnClickListener(v -> runAndSync(() -> NativeBridge.setShadingMode(mode)));
+                b.setOnClickListener(v -> {
+                    setTopGroupLabel(1, shadeShort[mode]);
+                    runAndSync(() -> NativeBridge.setShadingMode(mode));
+                });
                 shadingBtns[i] = b;
                 topCompactSubRow.addView(b);
             }
         } else if (gi == 2) {
             // Group 3: Camera presets, Persp/Ortho, Y/Z-Up, Grid, Light
             String[] camLabels = {Strings.camFront(), Strings.camRight(), Strings.camTop(), Strings.camIso()};
+            String[] camShort = {"Frnt", "Rght", "Top", "Iso"};
             int[] camIds = {0, 1, 2, 5};
             for (int i = 0; i < camLabels.length; i++) {
                 final int p = camIds[i];
+                final String lbl = camShort[i];
                 TextView b = chipButton(camLabels[i], COL_BTN, COL_TEXT);
-                b.setOnClickListener(v -> glView.queueRenderAction(() -> NativeBridge.setCameraPreset(p)));
+                b.setOnClickListener(v -> {
+                    setTopGroupLabel(2, lbl);
+                    glView.queueRenderAction(() -> NativeBridge.setCameraPreset(p));
+                });
                 topCompactSubRow.addView(b);
             }
             orthoBtn = chipButton(Strings.persp(), COL_BTN, COL_TEXT);
@@ -1246,7 +1240,10 @@ public class MainActivity extends Activity {
             topCompactSubRow.addView(gridBtn);
 
             TextView lightBtn = chipButton(Strings.light(), COL_BTN, COL_TEXT);
-            lightBtn.setOnClickListener(v -> runAndSync(NativeBridge::cycleLight));
+            lightBtn.setOnClickListener(v -> {
+                setTopGroupLabel(2, "Lgt");
+                runAndSync(NativeBridge::cycleLight);
+            });
             topCompactSubRow.addView(lightBtn);
         }
         syncState();
@@ -1332,7 +1329,8 @@ public class MainActivity extends Activity {
         addQuick.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
         addQuick.setOnClickListener(v -> {
             rightDrawer.setVisibility(View.VISIBLE);
-            if (panelToggleBtn != null) panelToggleBtn.setText(topBarLayout == 1 ? "✕" : Strings.close());
+            if (panelToggleBtn != null && topBarLayout != 1) panelToggleBtn.setText(Strings.close());
+            else if (panelToggleBtn != null) panelToggleBtn.setBackground(roundBox(0xFF2E7D32, dp(6), 0x44FFFFFF));
             lastOutlinerSignature = "";
             syncState();
         });
@@ -1433,7 +1431,8 @@ public class MainActivity extends Activity {
         addQuick.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
         addQuick.setOnClickListener(v -> {
             rightDrawer.setVisibility(View.VISIBLE);
-            if (panelToggleBtn != null) panelToggleBtn.setText(topBarLayout == 1 ? "✕" : Strings.close());
+            if (panelToggleBtn != null && topBarLayout != 1) panelToggleBtn.setText(Strings.close());
+            else if (panelToggleBtn != null) panelToggleBtn.setBackground(roundBox(0xFF2E7D32, dp(6), 0x44FFFFFF));
             lastOutlinerSignature = "";
             syncState();
         });
@@ -3689,7 +3688,9 @@ public class MainActivity extends Activity {
             highlightChip(upAxisBtn, curUpAxis == 1);
             highlightChip(gridBtn, grid);
             highlightChip(snapBtn, curSnapEnabled);
-            spaceBtn.setText(curSpace == 1 ? Strings.localSpace() : Strings.worldSpace());
+            if (topBarLayout != 1) {
+                spaceBtn.setText(curSpace == 1 ? Strings.localSpace() : Strings.worldSpace());
+            }
             highlightChip(spaceBtn, curSpace == 1);
             highlightChip(multiBtn, curMultiSelect);
             undoBtn.setAlpha(canUndo ? 1.0f : 0.42f);
@@ -5802,7 +5803,7 @@ public class MainActivity extends Activity {
         card.addView(title);
 
         TextView sub = new TextView(this);
-        sub.setText(Strings.t("Pure Rust 3D Editor · v6.3.0", "محرر ثلاثي الأبعاد بـ Rust · v6.3.0"));
+        sub.setText(Strings.t("Pure Rust 3D Editor · v6.4.0", "محرر ثلاثي الأبعاد بـ Rust · v6.4.0"));
         sub.setTextColor(COL_MUTED);
         sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         sub.setPadding(0, dp(4), 0, dp(18));
@@ -5931,7 +5932,8 @@ public class MainActivity extends Activity {
         }
         if (rightDrawer != null && rightDrawer.getVisibility() == View.VISIBLE) {
             rightDrawer.setVisibility(View.GONE);
-            if (panelToggleBtn != null) panelToggleBtn.setText(Strings.inspector());
+            if (panelToggleBtn != null && topBarLayout != 1) panelToggleBtn.setText(Strings.inspector());
+            else if (panelToggleBtn != null) panelToggleBtn.setBackground(roundBox(COL_ORANGE, dp(6), 0x44FFFFFF));
             return;
         }
         if (homeScreenOverlay != null && homeScreenOverlay.getVisibility() != View.VISIBLE) {
