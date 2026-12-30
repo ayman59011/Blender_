@@ -85,6 +85,8 @@ public class MainActivity extends Activity {
 
     private BlenderGLSurfaceView glView;
     private SelectionOverlayView selectionOverlay;
+    private GreasePencilView greasePencilView;
+    private LinearLayout greasePencilBar;
     private PieMenuView pieMenu;
     private LinearLayout rightDrawer;
     private LinearLayout outlinerList;
@@ -388,6 +390,17 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
         ));
+
+        // 1c. v6.9.0: Grease Pencil 2D multi-frame onion-skin overlay
+        greasePencilView = new GreasePencilView(this);
+        root.addView(greasePencilView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+        ));
+
+        greasePencilBar = buildGreasePencilBar();
+        greasePencilBar.setVisibility(View.GONE);
+        root.addView(greasePencilBar);
 
         // 2. Top toolbar
         topBarView = buildTopBar();
@@ -2197,6 +2210,16 @@ public class MainActivity extends Activity {
         fillBtn.setOnClickListener(v -> runResultAndSync(NativeBridge::paintFillAll));
         paintSection.addView(fillBtn);
 
+        paintSection.addView(smallLabel(Strings.t("Paint Layers (v6.8)", "طبقات الرسم (v6.8)")));
+        String[] plNames = {
+                Strings.t("Multiply", "ضرب"),
+                Strings.t("Add", "إضاءة"),
+                Strings.t("Overlay", "تراكب"),
+                Strings.t("Grain", "حبيبات")
+        };
+        paintSection.addView(buttonGrid(plNames, 4, idx ->
+                runResultAndSync(() -> NativeBridge.paintLayerOp(idx)), 0xFF343F52));
+
         paintSection.addView(smallLabel(Strings.t("Texture Ops (v4.3)", "أدوات النسيج (v4.3)")));
         LinearLayout texOpsRow = new LinearLayout(this);
         TextView tMir = chipButton(Strings.t("Mirror X", "تناظر X"), 0xFF2B4252, COL_CYAN);
@@ -2785,6 +2808,12 @@ public class MainActivity extends Activity {
                 0xFF2B463A, 0xFF9EFFCC);
         dopeBtn.setOnClickListener(v -> showDopeSheetDialog());
         animCamSection.addView(dopeBtn);
+
+        TextView gpBtn = fullWidthButton(
+                Strings.t("Grease Pencil 2D (v6.9)", "القلم الحر Grease Pencil 2D (v6.9)"),
+                0xFF4A3520, COL_ORANGE);
+        gpBtn.setOnClickListener(v -> toggleGreasePencil());
+        animCamSection.addView(gpBtn);
 
         wsAnimCam = animCamSection;
         content.addView(animCamSection);
@@ -5958,7 +5987,7 @@ public class MainActivity extends Activity {
         card.addView(title);
 
         TextView sub = new TextView(this);
-        sub.setText(Strings.t("Pure Rust 3D Editor · v6.7.0", "محرر ثلاثي الأبعاد بـ Rust · v6.7.0"));
+        sub.setText(Strings.t("Pure Rust 3D Editor · v6.9.0", "محرر ثلاثي الأبعاد بـ Rust · v6.9.0"));
         sub.setTextColor(COL_MUTED);
         sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         sub.setPadding(0, dp(4), 0, dp(18));
@@ -6662,6 +6691,108 @@ public class MainActivity extends Activity {
                         .show();
             });
         });
+    }
+
+    /**
+     * v6.9.0: Builds the compact floating Grease Pencil 2D drawing toolbar.
+     */
+    private LinearLayout buildGreasePencilBar() {
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setBackground(roundBox(0xE81C2028, dp(10), COL_ORANGE));
+        bar.setPadding(dp(6), dp(4), dp(6), dp(4));
+
+        HorizontalScrollView scroll = new HorizontalScrollView(this);
+        scroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+
+        final TextView frameBadge = chipButton("GP F1", 0xFF2B463A, 0xFF9EFFCC);
+        row.addView(frameBadge);
+
+        TextView prevF = chipButton("◀", COL_BTN, Color.WHITE);
+        prevF.setOnClickListener(v -> {
+            int f = Math.max(1, greasePencilView.getCurrentFrame() - 1);
+            greasePencilView.setCurrentFrame(f);
+            frameBadge.setText("GP F" + f);
+        });
+        row.addView(prevF);
+
+        TextView nextF = chipButton("▶", COL_BTN, Color.WHITE);
+        nextF.setOnClickListener(v -> {
+            int f = greasePencilView.getCurrentFrame() + 1;
+            greasePencilView.setCurrentFrame(f);
+            frameBadge.setText("GP F" + f);
+        });
+        row.addView(nextF);
+
+        final TextView onionBtn = chipButton(Strings.t("Onion ✓", "شفاف ✓"), 0xFF2D4652, COL_CYAN);
+        onionBtn.setOnClickListener(v -> {
+            boolean next = !greasePencilView.isOnionSkin();
+            greasePencilView.setOnionSkin(next);
+            onionBtn.setText(next ? Strings.t("Onion ✓", "شفاف ✓") : Strings.t("Onion ✕", "شفاف ✕"));
+        });
+        row.addView(onionBtn);
+
+        final int[] gpColors = {0xFFFF9800, 0xFFFFFFFF, 0xFF2CE3F5, 0xFFFF5252, 0xFF4CAF50, 0xFF000000};
+        final int[] gpColIdx = {0};
+        final TextView colBtn = chipButton(Strings.t("Color", "لون"), gpColors[0], 0xFF141518);
+        colBtn.setOnClickListener(v -> {
+            gpColIdx[0] = (gpColIdx[0] + 1) % gpColors.length;
+            int c = gpColors[gpColIdx[0]];
+            greasePencilView.setStrokeColor(c);
+            colBtn.setBackground(roundBox(c, dp(6), 0x88FFFFFF));
+            colBtn.setTextColor(c == 0xFF000000 ? Color.WHITE : 0xFF141518);
+        });
+        row.addView(colBtn);
+
+        TextView undoGp = chipButton(Strings.undo(), COL_BTN, Color.WHITE);
+        undoGp.setOnClickListener(v -> greasePencilView.undoStroke());
+        row.addView(undoGp);
+
+        TextView clrGp = chipButton(Strings.t("Clear", "مسح"), 0xFF5A2A2A, 0xFFFFD8D8);
+        clrGp.setOnClickListener(v -> greasePencilView.clearCurrentFrame());
+        row.addView(clrGp);
+
+        TextView pngGp = chipButton("PNG", 0xFF2B4652, COL_CYAN);
+        pngGp.setOnClickListener(v -> {
+            byte[] png = greasePencilView.exportFramePng();
+            showSaveOrShareDialog("grease_pencil_F" + greasePencilView.getCurrentFrame() + ".png", "image/png", png);
+        });
+        row.addView(pngGp);
+
+        TextView closeGp = chipButton("✕", COL_ORANGE, 0xFF141518);
+        closeGp.setOnClickListener(v -> toggleGreasePencil());
+        row.addView(closeGp);
+
+        scroll.addView(row);
+        bar.addView(scroll);
+
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+        lp.bottomMargin = dp(86);
+        lp.leftMargin = dp(8);
+        lp.rightMargin = dp(8);
+        bar.setLayoutParams(lp);
+        return bar;
+    }
+
+    private void toggleGreasePencil() {
+        if (greasePencilView == null || greasePencilBar == null) return;
+        boolean enable = !greasePencilView.isDrawEnabled();
+        greasePencilView.setDrawEnabled(enable);
+        greasePencilBar.setVisibility(enable ? View.VISIBLE : View.GONE);
+        if (enable && rightDrawer != null) {
+            rightDrawer.setVisibility(View.GONE);
+            if (panelToggleBtn != null && topBarLayout != 1) panelToggleBtn.setText(Strings.inspector());
+            else if (panelToggleBtn != null) panelToggleBtn.setBackground(roundBox(COL_ORANGE, dp(6), 0x44FFFFFF));
+        }
+        recordLog("ACT", "Grease Pencil 2D -> " + (enable ? "ON" : "OFF"));
+        toast(enable ? Strings.t("Grease Pencil Draw Mode ON", "تم تفعيل الرسم الحر (Grease Pencil)")
+                     : Strings.t("Grease Pencil Draw Mode OFF", "تم إيقاف وضع الرسم الحر"));
     }
 
     private void applyUiTheme(int tid) {

@@ -2937,3 +2937,16 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_setCameraFov(
         clamped
     })
 }
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_paintLayerOp(
+    env: JNIEnv,
+    _cls: JClass,
+    op: JInt,
+) -> JString {
+    let msg = with_app("ERR:Panic".to_string(), |app| {
+        let r = app.engine.paint_layer_op(op);
+        result_to_msg(&mut app.engine, r)
+    });
+    unsafe { new_jstring(env, &msg) }
+}

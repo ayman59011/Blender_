@@ -233,6 +233,33 @@ impl PaintTexture {
         }
         self.bump_revision();
     }
+
+    /// v6.8.0: Composites a solid tint layer over the texture using the given blend mode & opacity.
+    pub fn apply_tint_layer(&mut self, color: [f32; 3], opacity: f32, mode: BlendMode) {
+        let w = opacity.clamp(0.0, 1.0);
+        for px in self.pixels.chunks_exact_mut(4) {
+            let dst = [px[0] as f32 / 255.0, px[1] as f32 / 255.0, px[2] as f32 / 255.0];
+            let out = blend_rgb(dst, color, w, mode);
+            px[0] = (out[0].clamp(0.0, 1.0) * 255.0) as u8;
+            px[1] = (out[1].clamp(0.0, 1.0) * 255.0) as u8;
+            px[2] = (out[2].clamp(0.0, 1.0) * 255.0) as u8;
+        }
+        self.bump_revision();
+    }
+
+    /// v6.8.0: Adds a deterministic procedural grain / wear layer onto the texture.
+    pub fn apply_grain_layer(&mut self, amount: f32, seed: u32) {
+        let amp = amount.clamp(0.0, 0.5);
+        let mut s = seed ^ 0x9E37_79B9;
+        for px in self.pixels.chunks_exact_mut(4) {
+            s = s.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let n = (((s >> 24) as f32) / 255.0 - 0.5) * 2.0 * amp;
+            px[0] = ((px[0] as f32 / 255.0 + n).clamp(0.0, 1.0) * 255.0) as u8;
+            px[1] = ((px[1] as f32 / 255.0 + n).clamp(0.0, 1.0) * 255.0) as u8;
+            px[2] = ((px[2] as f32 / 255.0 + n).clamp(0.0, 1.0) * 255.0) as u8;
+        }
+        self.bump_revision();
+    }
 }
 
 #[inline]

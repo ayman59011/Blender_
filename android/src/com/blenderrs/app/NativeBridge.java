@@ -292,6 +292,9 @@ public final class NativeBridge {
     // v6.6.0 & v6.7.0: Viewport Camera FOV Preference
     public static native float setCameraFov(float fovDeg);
 
+    // v6.8.0: Texture Paint Layers (Multiply / Add / Overlay / Grain)
+    public static native String paintLayerOp(int op);
+
     public static native void undo();
     public static native void redo();
     public static native void onTrimMemory(int level);

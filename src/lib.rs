@@ -1810,4 +1810,20 @@ mod tests {
         eng.camera.fovy_deg = 62.0;
         assert!((eng.camera.fovy_deg - 62.0).abs() < 0.01);
     }
+
+    #[test]
+    fn test_v68_v69_paint_layers() {
+        use crate::paint::{BlendMode, PaintTexture};
+
+        let mut tex = PaintTexture::new_solid(32, 32, [0.5, 0.5, 0.5]);
+        let rev0 = tex.revision;
+        tex.apply_tint_layer([1.0, 0.0, 0.0], 0.5, BlendMode::Multiply);
+        assert!(tex.revision > rev0);
+        let px_after_mul = tex.sample(0.5, 0.5);
+        assert!(px_after_mul[0] > px_after_mul[1]);
+
+        let rev1 = tex.revision;
+        tex.apply_grain_layer(0.15, 42);
+        assert!(tex.revision > rev1);
+    }
 }
