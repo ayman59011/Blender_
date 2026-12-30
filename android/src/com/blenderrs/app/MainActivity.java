@@ -486,6 +486,10 @@ public class MainActivity extends Activity {
         applySideBarPositionAndBg();
         applyImmersiveMode();
 
+        if (!skipHomeOnce) {
+            showTwoStageSplash(root);
+        }
+
         boolean handledIntent = handleIncomingIntent(getIntent());
         if (!sessionInitialized) {
             sessionInitialized = true;
@@ -493,6 +497,98 @@ public class MainActivity extends Activity {
                 checkAutosaveRecovery();
             }
         }
+    }
+
+    /**
+     * v6.2.0: 2-stage Splash Screen on pure white (#FFFFFF) background.
+     * Stage 1 (3000 ms): Centered transparent app logo.
+     * Stage 2 (4000 ms): Plays res/raw/splash_video.mp4 (if bundled) with no loop,
+     * stopping cleanly on its final frame before entering the app.
+     */
+    private void showTwoStageSplash(final FrameLayout root) {
+        final FrameLayout splash = new FrameLayout(this);
+        splash.setBackgroundColor(Color.WHITE);
+        splash.setClickable(true);
+        splash.setFocusable(true);
+        splash.setElevation(dp(40));
+
+        // Stage 1: Centered transparent logo on white background (3 seconds)
+        final android.widget.ImageView logoIv = buildTransparentLogoView(148);
+        FrameLayout.LayoutParams logoLp = new FrameLayout.LayoutParams(dp(148), dp(148));
+        logoLp.gravity = Gravity.CENTER;
+        logoIv.setAlpha(0f);
+        logoIv.setScaleX(0.88f);
+        logoIv.setScaleY(0.88f);
+        splash.addView(logoIv, logoLp);
+        logoIv.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(450).start();
+
+        root.addView(splash, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+
+        final Runnable finishSplash = () -> {
+            if (splash.getParent() == null) return;
+            splash.animate().alpha(0f).setDuration(220).withEndAction(() -> {
+                if (splash.getParent() instanceof ViewGroup) {
+                    ((ViewGroup) splash.getParent()).removeView(splash);
+                }
+            }).start();
+        };
+
+        // Transition after 3 seconds to Stage 2 (4 seconds video / intro)
+        animHandler.postDelayed(() -> {
+            if (splash.getParent() == null) return;
+            int vidId = getResources().getIdentifier("splash_video", "raw", getPackageName());
+            if (vidId != 0) {
+                splash.removeAllViews();
+                final android.widget.VideoView vv = new android.widget.VideoView(this);
+                vv.setBackgroundColor(Color.WHITE);
+                FrameLayout.LayoutParams vlp = new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+                vlp.gravity = Gravity.CENTER;
+                splash.addView(vv, vlp);
+
+                final android.net.Uri uri = android.net.Uri.parse(
+                        "android.resource://" + getPackageName() + "/" + vidId);
+                vv.setVideoURI(uri);
+                vv.setOnPreparedListener(mp -> {
+                    mp.setLooping(false);
+                    vv.setBackgroundColor(Color.TRANSPARENT);
+                    vv.start();
+                });
+                // Stop on final frame without looping and enter app
+                vv.setOnCompletionListener(mp -> {
+                    try { mp.pause(); } catch (Throwable ignored) {}
+                    finishSplash.run();
+                });
+                vv.setOnErrorListener((mp, what, extra) -> {
+                    finishSplash.run();
+                    return true;
+                });
+                // Sync guard: never exceed 4 seconds for Stage 2
+                animHandler.postDelayed(finishSplash, 4100);
+            } else {
+                // Clean 4-second white brand reveal until custom splash_video.mp4 is provided
+                final android.widget.ProgressBar bar = new android.widget.ProgressBar(
+                        this, null, android.R.attr.progressBarStyleHorizontal);
+                bar.setMax(100);
+                bar.setProgress(0);
+                bar.setProgressTintList(android.content.res.ColorStateList.valueOf(COL_ORANGE));
+                bar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0xFFE0E0E0));
+                FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(dp(180), dp(4));
+                blp.gravity = Gravity.CENTER;
+                blp.topMargin = dp(104);
+                splash.addView(bar, blp);
+
+                android.animation.ObjectAnimator prog = android.animation.ObjectAnimator.ofInt(bar, "progress", 0, 100);
+                prog.setDuration(4000);
+                prog.setInterpolator(new android.view.animation.LinearInterpolator());
+                prog.start();
+                logoIv.animate().scaleX(1.06f).scaleY(1.06f).setDuration(3800).start();
+                animHandler.postDelayed(finishSplash, 4000);
+            }
+        }, 3000);
     }
 
     private void applyChromeDir(View v) {
@@ -766,18 +862,24 @@ public class MainActivity extends Activity {
         HorizontalScrollView scroll = new HorizontalScrollView(this);
         scroll.setHorizontalScrollBarEnabled(false);
         styleBarContainer(scroll, topBarBg, 10);
-        scroll.setPadding(dp(6), dp(4), dp(6), dp(4));
+        scroll.setPadding(dp(6), dp(5), dp(6), dp(5));
 
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
 
+        android.widget.ImageView logoIv = buildTransparentLogoView(26);
+        LinearLayout.LayoutParams logoLp = new LinearLayout.LayoutParams(dp(26), dp(26));
+        logoLp.rightMargin = dp(6);
+        logoLp.leftMargin = dp(2);
+        row.addView(logoIv, logoLp);
+
         TextView brand = new TextView(this);
         brand.setText("BLENDER RS");
         brand.setTextColor(COL_ORANGE);
-        brand.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        brand.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         brand.setTypeface(Typeface.DEFAULT_BOLD);
-        brand.setPadding(dp(8), dp(4), dp(8), dp(4));
+        brand.setPadding(dp(2), dp(4), dp(8), dp(4));
         row.addView(brand);
 
         modeToggleBtn = chipButton(Strings.modeObj(), COL_BTN, COL_TEXT);
@@ -900,15 +1002,24 @@ public class MainActivity extends Activity {
         scroll.addView(row);
 
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
         );
         lp.gravity = Gravity.TOP | Gravity.START;
-        lp.leftMargin = dp(8);
-        lp.rightMargin = dp(8);
+        lp.leftMargin = dp(6);
+        lp.rightMargin = dp(6);
         lp.topMargin = dp(8);
         scroll.setLayoutParams(lp);
         return scroll;
+    }
+
+    private android.widget.ImageView buildTransparentLogoView(int sizeDp) {
+        android.widget.ImageView iv = new android.widget.ImageView(this);
+        iv.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+        iv.setBackground(null); // Always transparent / no background
+        int customId = getResources().getIdentifier("app_logo", "drawable", getPackageName());
+        iv.setImageResource(customId != 0 ? customId : R.drawable.ic_launcher_fg);
+        return iv;
     }
 
     private void toggleInspectorDrawer() {
@@ -926,11 +1037,14 @@ public class MainActivity extends Activity {
 
     private TextView compactTopBtn(String label, int bg, int fg) {
         TextView b = chipButton(label, bg, fg);
-        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
-        b.setPadding(dp(7), dp(5), dp(7), dp(5));
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        b.setGravity(Gravity.CENTER);
+        b.setPadding(dp(2), dp(8), dp(2), dp(8));
+        b.setMinHeight(dp(36));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.rightMargin = dp(3);
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        lp.leftMargin = dp(1);
+        lp.rightMargin = dp(1);
         b.setLayoutParams(lp);
         return b;
     }
@@ -938,16 +1052,25 @@ public class MainActivity extends Activity {
     private View buildTopBarCompact10() {
         LinearLayout wrap = new LinearLayout(this);
         wrap.setOrientation(LinearLayout.VERTICAL);
-        wrap.setGravity(Gravity.START);
+        wrap.setGravity(Gravity.FILL_HORIZONTAL);
 
-        HorizontalScrollView scroll = new HorizontalScrollView(this);
-        scroll.setHorizontalScrollBarEnabled(false);
-        styleBarContainer(scroll, topBarBg, 10);
-        scroll.setPadding(dp(4), dp(4), dp(4), dp(4));
+        LinearLayout barBox = new LinearLayout(this);
+        barBox.setOrientation(LinearLayout.HORIZONTAL);
+        barBox.setGravity(Gravity.CENTER_VERTICAL);
+        styleBarContainer(barBox, topBarBg, 10);
+        barBox.setPadding(dp(5), dp(4), dp(5), dp(4));
+
+        // Always keep transparent app logo clearly visible on the left side (LTR anchor)
+        barBox.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+        android.widget.ImageView logoIv = buildTransparentLogoView(28);
+        LinearLayout.LayoutParams logoLp = new LinearLayout.LayoutParams(dp(28), dp(28));
+        logoLp.rightMargin = dp(4);
+        barBox.addView(logoIv, logoLp);
 
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setLayoutDirection(Strings.isArabic() ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
 
         // 1. Inspector
         boolean inspOpen = rightDrawer != null && rightDrawer.getVisibility() == View.VISIBLE;
@@ -999,9 +1122,10 @@ public class MainActivity extends Activity {
             row.addView(gb);
         }
 
-        scroll.addView(row);
-        wrap.addView(scroll, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        barBox.addView(row, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        wrap.addView(barBox, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         // Sub-row shown directly below the 10 fixed buttons
         topCompactSubRow = new LinearLayout(this);
@@ -1015,15 +1139,15 @@ public class MainActivity extends Activity {
         subScroll.setHorizontalScrollBarEnabled(false);
         subScroll.addView(topCompactSubRow);
         LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         subLp.topMargin = dp(4);
         wrap.addView(subScroll, subLp);
 
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.gravity = Gravity.TOP | Gravity.START;
-        lp.leftMargin = dp(8);
-        lp.rightMargin = dp(8);
+        lp.leftMargin = dp(6);
+        lp.rightMargin = dp(6);
         lp.topMargin = dp(8);
         wrap.setLayoutParams(lp);
         return wrap;
@@ -5678,7 +5802,7 @@ public class MainActivity extends Activity {
         card.addView(title);
 
         TextView sub = new TextView(this);
-        sub.setText(Strings.t("Pure Rust 3D Editor · v6.1.0", "محرر ثلاثي الأبعاد بـ Rust · v6.1.0"));
+        sub.setText(Strings.t("Pure Rust 3D Editor · v6.2.0", "محرر ثلاثي الأبعاد بـ Rust · v6.2.0"));
         sub.setTextColor(COL_MUTED);
         sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         sub.setPadding(0, dp(4), 0, dp(18));
