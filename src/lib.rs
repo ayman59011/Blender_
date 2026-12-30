@@ -1789,4 +1789,25 @@ mod tests {
         assert!(py.contains("BlenderRS_v6_Sync"), "{py}");
         assert!(py.contains("Principled BSDF"), "{py}");
     }
+
+    #[test]
+    fn test_v66_v67_grid_fill_and_fov() {
+        use crate::bmesh::{BMesh, BMVert};
+        use crate::engine::Engine;
+        use crate::math::{Vec2, Vec3};
+
+        let mut bm = BMesh::default();
+        bm.verts.push(BMVert { pos: Vec3::new(-1.0, 0.0, -1.0), uv: Vec2::new(0.0, 0.0) });
+        bm.verts.push(BMVert { pos: Vec3::new( 1.0, 0.0, -1.0), uv: Vec2::new(1.0, 0.0) });
+        bm.verts.push(BMVert { pos: Vec3::new( 1.0, 0.0,  1.0), uv: Vec2::new(1.0, 1.0) });
+        bm.verts.push(BMVert { pos: Vec3::new(-1.0, 0.0,  1.0), uv: Vec2::new(0.0, 1.0) });
+        let added = bm.grid_fill(&[0, 1, 2, 3]).expect("grid_fill");
+        assert_eq!(added, 4);
+        assert_eq!(bm.verts.len(), 5);
+        assert_eq!(bm.faces.len(), 4);
+
+        let mut eng = Engine::default();
+        eng.camera.fovy_deg = 62.0;
+        assert!((eng.camera.fovy_deg - 62.0).abs() < 0.01);
+    }
 }

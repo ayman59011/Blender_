@@ -498,7 +498,7 @@ public class MainActivity extends Activity {
         applySideBarPositionAndBg();
         applyImmersiveMode();
 
-        if (!skipHomeOnce) {
+        if (!skipHomeOnce && uiPrefs.getBoolean("splash_enabled", true)) {
             showTwoStageSplash(root);
         }
 
@@ -1735,6 +1735,15 @@ public class MainActivity extends Activity {
             runResultAndSync(() -> NativeBridge.bmeshOp(id, p1, p2));
         }, 0xFF342E28));
 
+        LinearLayout v66EditRow = new LinearLayout(this);
+        TextView bridgeLoopsBtn = chipButton(Strings.t("Bridge Loops (v6.6)", "جسر الحلقات (v6.6)"), 0xFF2B4652, COL_CYAN);
+        bridgeLoopsBtn.setOnClickListener(v -> runResultAndSync(() -> NativeBridge.bmeshOp(10, 0f, 0)));
+        TextView gridFillBtn = chipButton(Strings.t("Grid Fill (v6.6)", "ملء شبكي (v6.6)"), 0xFF3E3454, Color.WHITE);
+        gridFillBtn.setOnClickListener(v -> runResultAndSync(() -> NativeBridge.bmeshOp(13, 0f, 0)));
+        v66EditRow.addView(bridgeLoopsBtn, rowLp(1f));
+        v66EditRow.addView(gridFillBtn, rowLp(1f));
+        editModeSection.addView(v66EditRow);
+
         propCheckBox = new CheckBox(this);
         propCheckBox.setText(Strings.propEdit());
         propCheckBox.setTextColor(COL_CYAN);
@@ -2770,6 +2779,12 @@ public class MainActivity extends Activity {
                 default: runResultAndSync(NativeBridge::clearNlaClips); break;
             }
         }, 0xFF3E3148));
+
+        TextView dopeBtn = fullWidthButton(
+                Strings.t("Open Dope Sheet (v6.7)", "فتح جدول الحركة Dope Sheet (v6.7)"),
+                0xFF2B463A, 0xFF9EFFCC);
+        dopeBtn.setOnClickListener(v -> showDopeSheetDialog());
+        animCamSection.addView(dopeBtn);
 
         wsAnimCam = animCamSection;
         content.addView(animCamSection);
@@ -5943,7 +5958,7 @@ public class MainActivity extends Activity {
         card.addView(title);
 
         TextView sub = new TextView(this);
-        sub.setText(Strings.t("Pure Rust 3D Editor · v6.5.0", "محرر ثلاثي الأبعاد بـ Rust · v6.5.0"));
+        sub.setText(Strings.t("Pure Rust 3D Editor · v6.7.0", "محرر ثلاثي الأبعاد بـ Rust · v6.7.0"));
         sub.setTextColor(COL_MUTED);
         sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         sub.setPadding(0, dp(4), 0, dp(18));
@@ -6198,17 +6213,66 @@ public class MainActivity extends Activity {
 
     private void showSettingsDialog() {
         final android.content.SharedPreferences prefs = getSharedPreferences("bmrs_prefs", MODE_PRIVATE);
-        ScrollView sv = new ScrollView(this);
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(14), dp(8), dp(14), dp(8));
+        LinearLayout rootDlg = new LinearLayout(this);
+        rootDlg.setOrientation(LinearLayout.VERTICAL);
+        rootDlg.setPadding(dp(10), dp(6), dp(10), dp(4));
 
-        // 1. Top Bar Layout
-        box.addView(sectionHeader(Strings.t("TOP BAR (v6.1)", "الشريط العلوي (v6.1)")));
-        box.addView(smallLabel(Strings.t("Layout", "الشكل")));
+        // Blender-style horizontal tab strip (6 tabs)
+        HorizontalScrollView tabScroll = new HorizontalScrollView(this);
+        tabScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout tabRow = new LinearLayout(this);
+        tabRow.setOrientation(LinearLayout.HORIZONTAL);
+        String[] tabTitles = {
+                Strings.t("Interface", "الواجهة"),
+                Strings.t("Themes", "السمات"),
+                Strings.t("Viewport", "المشهد"),
+                Strings.t("Edit/Paint", "التحرير/الرسم"),
+                Strings.t("System", "النظام"),
+                Strings.t("Save/Load", "الحفظ")
+        };
+        final TextView[] tabBtns = new TextView[tabTitles.length];
+        final LinearLayout[] tabPanels = new LinearLayout[tabTitles.length];
+
+        ScrollView sv = new ScrollView(this);
+        LinearLayout panelHolder = new LinearLayout(this);
+        panelHolder.setOrientation(LinearLayout.VERTICAL);
+        panelHolder.setPadding(dp(4), dp(8), dp(4), dp(8));
+
+        for (int i = 0; i < tabTitles.length; i++) {
+            final int ti = i;
+            LinearLayout p = new LinearLayout(this);
+            p.setOrientation(LinearLayout.VERTICAL);
+            p.setVisibility(i == 0 ? View.VISIBLE : View.GONE);
+            tabPanels[i] = p;
+            panelHolder.addView(p);
+
+            TextView tb = chipButton(tabTitles[i], i == 0 ? COL_ORANGE : COL_BTN,
+                    i == 0 ? 0xFF1A1B1E : Color.WHITE);
+            tb.setOnClickListener(v -> {
+                for (int k = 0; k < tabTitles.length; k++) {
+                    tabPanels[k].setVisibility(k == ti ? View.VISIBLE : View.GONE);
+                    tabBtns[k].setBackground(roundBox(k == ti ? COL_ORANGE : COL_BTN, dp(6), 0x33FFFFFF));
+                    tabBtns[k].setTextColor(k == ti ? 0xFF1A1B1E : Color.WHITE);
+                }
+            });
+            tabBtns[i] = tb;
+            tabRow.addView(tb);
+        }
+        tabScroll.addView(tabRow);
+        rootDlg.addView(tabScroll);
+        sv.addView(panelHolder);
+        LinearLayout.LayoutParams svLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(340));
+        rootDlg.addView(sv, svLp);
+
+        String[] bgLabels = {Strings.t("Solid", "داكن"), Strings.t("Glass", "زجاجي"), Strings.t("None", "بدون")};
+
+        // --- TAB 0: INTERFACE ---
+        LinearLayout pInt = tabPanels[0];
+        pInt.addView(sectionHeader(Strings.t("TOP BAR", "الشريط العلوي")));
         LinearLayout topLayRow = new LinearLayout(this);
         final TextView[] topLayBtns = new TextView[2];
-        String[] topLayLabels = {Strings.t("Classic", "العادي الحالي"), Strings.t("Compact 10", "مدمج (10 أزرار)")};
+        String[] topLayLabels = {Strings.t("Classic", "العادي"), Strings.t("Compact 10", "مدمج (10)")};
         for (int i = 0; i < 2; i++) {
             final int v = i;
             TextView b = chipButton(topLayLabels[i], topBarLayout == v ? COL_ORANGE : COL_BTN,
@@ -6226,12 +6290,11 @@ public class MainActivity extends Activity {
             topLayBtns[i] = b;
             topLayRow.addView(b, rowLp(1f));
         }
-        box.addView(topLayRow);
+        pInt.addView(topLayRow);
 
-        box.addView(smallLabel(Strings.t("Background", "الخلفية")));
+        pInt.addView(smallLabel(Strings.t("Top Bar Background", "خلفية الشريط العلوي")));
         LinearLayout topBgRow = new LinearLayout(this);
         final TextView[] topBgBtns = new TextView[3];
-        String[] bgLabels = {Strings.t("Solid", "داكن"), Strings.t("Glass", "زجاجي"), Strings.t("None", "بدون")};
         for (int i = 0; i < 3; i++) {
             final int v = i;
             TextView b = chipButton(bgLabels[i], topBarBg == v ? COL_ORANGE : COL_BTN,
@@ -6244,19 +6307,16 @@ public class MainActivity extends Activity {
                     topBgBtns[k].setTextColor(k == v ? 0xFF1A1B1E : Color.WHITE);
                 }
                 rebuildTopBarInPlace();
-                toast(bgLabels[v]);
             });
             topBgBtns[i] = b;
             topBgRow.addView(b, rowLp(1f));
         }
-        box.addView(topBgRow);
+        pInt.addView(topBgRow);
 
-        // 2. Side / Vertical Tool Bar
-        box.addView(sectionHeader(Strings.t("TOOL BAR (v6.1)", "شريط الأدوات العمودي (v6.1)")));
-        box.addView(smallLabel(Strings.t("Layout", "الشكل")));
+        pInt.addView(sectionHeader(Strings.t("SIDE TOOL BAR", "شريط الأدوات العمودي")));
         LinearLayout sideLayRow = new LinearLayout(this);
         final TextView[] sideLayBtns = new TextView[2];
-        String[] sideLayLabels = {Strings.t("Classic", "العادي الحالي"), Strings.t("Compact 5", "مدمج (5 أزرار)")};
+        String[] sideLayLabels = {Strings.t("Classic", "العادي"), Strings.t("Compact 5", "مدمج (5)")};
         for (int i = 0; i < 2; i++) {
             final int v = i;
             TextView b = chipButton(sideLayLabels[i], sideBarLayout == v ? COL_ORANGE : COL_BTN,
@@ -6269,14 +6329,12 @@ public class MainActivity extends Activity {
                     sideLayBtns[k].setTextColor(k == v ? 0xFF1A1B1E : Color.WHITE);
                 }
                 rebuildSideBarInPlace();
-                toast(sideLayLabels[v]);
             });
             sideLayBtns[i] = b;
             sideLayRow.addView(b, rowLp(1f));
         }
-        box.addView(sideLayRow);
+        pInt.addView(sideLayRow);
 
-        box.addView(smallLabel(Strings.t("Background", "الخلفية")));
         LinearLayout sideBgRow = new LinearLayout(this);
         final TextView[] sideBgBtns = new TextView[3];
         for (int i = 0; i < 3; i++) {
@@ -6291,14 +6349,13 @@ public class MainActivity extends Activity {
                     sideBgBtns[k].setTextColor(k == v ? 0xFF1A1B1E : Color.WHITE);
                 }
                 applySideBarPositionAndBg();
-                toast(bgLabels[v]);
             });
             sideBgBtns[i] = b;
             sideBgRow.addView(b, rowLp(1f));
         }
-        box.addView(sideBgRow);
+        pInt.addView(sideBgRow);
 
-        box.addView(smallLabel(Strings.t("Position (Inspector auto-flips)", "المكان (تتكيف نافذة الأدوات تلقائياً)")));
+        pInt.addView(smallLabel(Strings.t("Position (Inspector auto-flips)", "المكان (تتكيف اللوحة تلقائياً)")));
         LinearLayout sidePosRow = new LinearLayout(this);
         final TextView[] sidePosBtns = new TextView[2];
         String[] posLabels = {Strings.t("Left", "يسار"), Strings.t("Right", "يمين")};
@@ -6315,15 +6372,83 @@ public class MainActivity extends Activity {
                 }
                 applySideBarPositionAndBg();
                 applySafeInsets();
-                toast(posLabels[v]);
             });
             sidePosBtns[i] = b;
             sidePosRow.addView(b, rowLp(1f));
         }
-        box.addView(sidePosRow);
+        pInt.addView(sidePosRow);
 
-        // 3. Viewport & Tools Settings
-        box.addView(sectionHeader(Strings.t("VIEWPORT & TOOLS", "المشهد والأدوات")));
+        pInt.addView(smallLabel(Strings.t("Panels Visibility", "إظهار/إخفاء الأشرطة")));
+        LinearLayout visRow = new LinearLayout(this);
+        TextView togTimeline = chipButton(Strings.t("Timeline", "الخط الزمني"), COL_BTN, Color.WHITE);
+        togTimeline.setOnClickListener(v -> {
+            if (timelineBar != null) {
+                boolean show = timelineBar.getVisibility() != View.VISIBLE;
+                timelineBar.setVisibility(show ? View.VISIBLE : View.GONE);
+                recordLog("UI", "Timeline visibility -> " + show);
+            }
+        });
+        TextView togBottom = chipButton(Strings.t("Status Bar", "الشريط السفلي"), COL_BTN, Color.WHITE);
+        togBottom.setOnClickListener(v -> {
+            if (bottomBarView != null) {
+                boolean show = bottomBarView.getVisibility() != View.VISIBLE;
+                bottomBarView.setVisibility(show ? View.VISIBLE : View.GONE);
+                recordLog("UI", "Bottom bar visibility -> " + show);
+            }
+        });
+        visRow.addView(togTimeline, rowLp(1f));
+        visRow.addView(togBottom, rowLp(1f));
+        pInt.addView(visRow);
+
+        // --- TAB 1: THEMES ---
+        LinearLayout pTh = tabPanels[1];
+        pTh.addView(sectionHeader(Strings.t("UI THEME (v6.7)", "سمة الواجهة (v6.7)")));
+        String[] thNames = {
+                Strings.t("Dark Blender", "داكن Blender"),
+                Strings.t("Midnight", "منتصف الليل"),
+                Strings.t("Slate", "رمادي أزرق"),
+                Strings.t("OLED Black", "أسود OLED")
+        };
+        pTh.addView(buttonGrid(thNames, 2, tid -> {
+            prefs.edit().putInt("ui_theme", tid).apply();
+            applyUiTheme(tid);
+            toast("Theme: " + thNames[tid]);
+        }, COL_BTN));
+
+        pTh.addView(sectionHeader(Strings.t("SPLASH SCREEN", "شاشة البداية")));
+        boolean splashOn = prefs.getBoolean("splash_enabled", true);
+        TextView splashTog = fullWidthButton(
+                splashOn ? Strings.t("Splash Screen: ON (6s Logo)", "شاشة البداية: مفعّلة (6 ثوانٍ)")
+                         : Strings.t("Splash Screen: OFF", "شاشة البداية: متوقفة"),
+                splashOn ? 0xFF2B463A : COL_BTN, Color.WHITE);
+        splashTog.setOnClickListener(v -> {
+            boolean next = !prefs.getBoolean("splash_enabled", true);
+            prefs.edit().putBoolean("splash_enabled", next).apply();
+            splashTog.setText(next ? Strings.t("Splash Screen: ON (6s Logo)", "شاشة البداية: مفعّلة (6 ثوانٍ)")
+                                   : Strings.t("Splash Screen: OFF", "شاشة البداية: متوقفة"));
+            toast("Splash: " + (next ? "ON" : "OFF"));
+        });
+        pTh.addView(splashTog);
+
+        // --- TAB 2: VIEWPORT ---
+        LinearLayout pVp = tabPanels[2];
+        pVp.addView(sectionHeader(Strings.t("CAMERA & VIEWPORT", "الكاميرا والمشهد")));
+        pVp.addView(smallLabel(Strings.t("Camera Field of View (FOV: 25°–90°)", "زاوية رؤية الكاميرا (FOV)")));
+        SeekBar fovBar = new SeekBar(this);
+        fovBar.setMax(65);
+        fovBar.setProgress(Math.max(0, Math.min(65, prefs.getInt("cam_fov", 46) - 25)));
+        fovBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar sb, int p, boolean fromUser) {
+                if (!fromUser) return;
+                final float fov = 25 + p;
+                prefs.edit().putInt("cam_fov", (int) fov).apply();
+                glView.queueRenderAction(() -> NativeBridge.setCameraFov(fov));
+            }
+            @Override public void onStartTrackingTouch(SeekBar sb) {}
+            @Override public void onStopTrackingTouch(SeekBar sb) { syncState(); }
+        });
+        pVp.addView(fovBar);
+
         LinearLayout vpRow = new LinearLayout(this);
         TextView snapCfgBtn = chipButton(Strings.t("Snap Settings", "إعدادات الالتقاط"), 0xFF2B4652, COL_CYAN);
         snapCfgBtn.setOnClickListener(v -> showSnapDialog());
@@ -6334,10 +6459,12 @@ public class MainActivity extends Activity {
         vpRow.addView(snapCfgBtn, rowLp(1.2f));
         vpRow.addView(gridCfgBtn, rowLp(0.8f));
         vpRow.addView(orthoCfgBtn, rowLp(1f));
-        box.addView(vpRow);
+        pVp.addView(vpRow);
 
-        // 4. Weight Paint Brush
-        box.addView(smallLabel(Strings.t("Weight Paint Brush Radius", "حجم فرشاة رسم الأوزان")));
+        // --- TAB 3: EDIT / PAINT ---
+        LinearLayout pEp = tabPanels[3];
+        pEp.addView(sectionHeader(Strings.t("WEIGHT PAINT BRUSH", "فرشاة رسم الأوزان")));
+        pEp.addView(smallLabel(Strings.t("Brush Radius", "حجم الفرشاة")));
         SeekBar wpRadBar = new SeekBar(this);
         wpRadBar.setMax(100);
         wpRadBar.setProgress(Math.round(curWpRad * 40f));
@@ -6352,9 +6479,9 @@ public class MainActivity extends Activity {
             @Override public void onStartTrackingTouch(SeekBar sb) {}
             @Override public void onStopTrackingTouch(SeekBar sb) {}
         });
-        box.addView(wpRadBar);
+        pEp.addView(wpRadBar);
 
-        box.addView(smallLabel(Strings.t("Weight Paint Brush Strength", "قوة فرشاة رسم الأوزان")));
+        pEp.addView(smallLabel(Strings.t("Brush Strength", "قوة الفرشاة")));
         SeekBar wpStrBar = new SeekBar(this);
         wpStrBar.setMax(100);
         wpStrBar.setProgress(Math.round(curWpStr * 100f));
@@ -6369,47 +6496,172 @@ public class MainActivity extends Activity {
             @Override public void onStartTrackingTouch(SeekBar sb) {}
             @Override public void onStopTrackingTouch(SeekBar sb) {}
         });
-        box.addView(wpStrBar);
+        pEp.addView(wpStrBar);
 
-        box.addView(smallLabel(Strings.t("Undo Memory Limit", "سقف سجل التراجع (Undo)")));
+        pEp.addView(sectionHeader(Strings.t("UNDO MEMORY LIMIT", "سقف سجل التراجع (Undo)")));
         LinearLayout undoRow = new LinearLayout(this);
-        for (final int cap : new int[]{10, 25, 50}) {
-            TextView b = chipButton(cap + " steps", COL_BTN, COL_CYAN);
+        for (final int cap : new int[]{10, 25, 50, 100}) {
+            TextView b = chipButton(cap + "", COL_BTN, COL_CYAN);
             b.setOnClickListener(v -> {
                 glView.queueEvent(() -> NativeBridge.setUndoCap(cap));
                 toast("Undo cap: " + cap);
             });
             undoRow.addView(b, rowLp(1f));
         }
-        box.addView(undoRow);
+        pEp.addView(undoRow);
 
-        box.addView(smallLabel(Strings.t("UI Theme (v4.0)", "سمة الواجهة (v4.0)")));
-        LinearLayout themeRow = new LinearLayout(this);
-        String[] thNames = {
-                Strings.t("Dark", "داكن"),
-                Strings.t("Midnight", "منتصف الليل"),
-                Strings.t("Slate", "رمادي أزرق")
-        };
-        for (int i = 0; i < 3; i++) {
-            final int tid = i;
-            TextView tb = chipButton(thNames[i], COL_BTN, Color.WHITE);
-            tb.setOnClickListener(v -> {
-                prefs.edit().putInt("ui_theme", tid).apply();
-                applyUiTheme(tid);
-                toast(thNames[tid]);
-            });
-            themeRow.addView(tb, rowLp(1f));
-        }
-        box.addView(themeRow);
+        // --- TAB 4: SYSTEM ---
+        LinearLayout pSys = tabPanels[4];
+        pSys.addView(sectionHeader(Strings.t("COMPUTE & DIAGNOSTICS", "الأداء والتشخيص")));
+        TextView vkBtn = fullWidthButton(Strings.t("Vulkan & Compute Hardware", "معلومات عتاد Vulkan والحوسبة"), 0xFF2D3E52, COL_CYAN);
+        vkBtn.setOnClickListener(v -> showVulkanInfoDialog());
+        pSys.addView(vkBtn);
 
-        sv.addView(box);
+        TextView benchBtn = fullWidthButton(Strings.t("Run GPU vs CPU Benchmark", "قياس سرعة GPU مقابل CPU"), 0xFF3E3454, Color.WHITE);
+        benchBtn.setOnClickListener(v -> runBenchmarkDialog());
+        pSys.addView(benchBtn);
+
+        TextView logBtn = fullWidthButton(Strings.t("Open Live Logs & Errors", "فتح سجل الأحداث والأخطاء"), 0xFF2B463A, 0xFF9EFFCC);
+        logBtn.setOnClickListener(v -> showLogsDialog());
+        pSys.addView(logBtn);
+
+        // --- TAB 5: SAVE / LOAD ---
+        LinearLayout pSl = tabPanels[5];
+        pSl.addView(sectionHeader(Strings.t("PREFERENCES BACKUP", "نسخ الإعدادات")));
+        TextView expPrefsBtn = fullWidthButton(Strings.t("Export prefs.json", "تصدير ملف الإعدادات prefs.json"), 0xFF2B4652, COL_CYAN);
+        expPrefsBtn.setOnClickListener(v -> {
+            String json = "{\n"
+                    + "  \"topBarLayout\": " + topBarLayout + ",\n"
+                    + "  \"topBarBg\": " + topBarBg + ",\n"
+                    + "  \"sideBarLayout\": " + sideBarLayout + ",\n"
+                    + "  \"sideBarBg\": " + sideBarBg + ",\n"
+                    + "  \"sideBarPos\": " + sideBarPos + ",\n"
+                    + "  \"uiTheme\": " + prefs.getInt("ui_theme", 0) + ",\n"
+                    + "  \"camFov\": " + prefs.getInt("cam_fov", 46) + ",\n"
+                    + "  \"splashEnabled\": " + prefs.getBoolean("splash_enabled", true) + "\n"
+                    + "}\n";
+            showSaveOrShareDialog("blender_rs_prefs.json", "application/json", json.getBytes(StandardCharsets.UTF_8));
+        });
+        pSl.addView(expPrefsBtn);
+
+        TextView resetPrefsBtn = fullWidthButton(Strings.t("Reset Preferences to Defaults", "استعادة الإعدادات الافتراضية"), 0xFF5A2A2A, 0xFFFFD8D8);
+        resetPrefsBtn.setOnClickListener(v -> {
+            prefs.edit()
+                    .putInt("top_bar_layout", 0).putInt("top_bar_bg", 0)
+                    .putInt("side_bar_layout", 0).putInt("side_bar_bg", 0)
+                    .putInt("side_bar_pos", 0).putInt("ui_theme", 0)
+                    .putInt("cam_fov", 46).putBoolean("splash_enabled", true)
+                    .apply();
+            topBarLayout = 0; topBarBg = 0; sideBarLayout = 0; sideBarBg = 0; sideBarPos = 0;
+            applyUiTheme(0);
+            rebuildTopBarInPlace();
+            rebuildSideBarInPlace();
+            glView.queueRenderAction(() -> NativeBridge.setCameraFov(46f));
+            toast(Strings.t("Preferences reset to defaults", "تمت استعادة الإعدادات الافتراضية"));
+        });
+        pSl.addView(resetPrefsBtn);
 
         new AlertDialog.Builder(this)
-                .setTitle(Strings.t("Settings (v6.1.0)", "الإعدادات (v6.1.0)"))
-                .setView(sv)
+                .setTitle(Strings.t("Preferences (v6.7.0)", "التفضيلات والإعدادات (v6.7.0)"))
+                .setView(rootDlg)
                 .setPositiveButton(Strings.t("AR / EN", "تبديل اللغة"), (d, w) -> toggleLanguageKeepEditor())
                 .setNegativeButton(Strings.close(), null)
                 .show();
+    }
+
+    /**
+     * v6.7.0: Interactive Dope Sheet summary dialog synced with live animation keyframes.
+     */
+    private void showDopeSheetDialog() {
+        glView.queueEvent(() -> {
+            final String json = NativeBridge.getGraphJson();
+            runOnUiThread(() -> {
+                LinearLayout box = new LinearLayout(this);
+                box.setOrientation(LinearLayout.VERTICAL);
+                box.setPadding(dp(12), dp(8), dp(12), dp(6));
+
+                // Action bar: +Key, Del Key, Play/Stop, Clear
+                LinearLayout actRow = new LinearLayout(this);
+                TextView addK = chipButton(Strings.t("+ Key", "+ مفتاح"), 0xFF2B463A, 0xFF9EFFCC);
+                addK.setOnClickListener(v -> runResultAndSync(() -> NativeBridge.insertKeyframe(0)));
+                TextView delK = chipButton(Strings.t("Del Key", "حذف مفتاح"), 0xFF5A2A2A, 0xFFFFD8D8);
+                delK.setOnClickListener(v -> runResultAndSync(NativeBridge::deleteKeyframe));
+                TextView playK = chipButton(curAnimPlaying ? Strings.t("Stop", "إيقاف") : Strings.t("Play", "تشغيل"),
+                        0xFF2D4652, COL_CYAN);
+                playK.setOnClickListener(v -> {
+                    curAnimPlaying = !curAnimPlaying;
+                    playK.setText(curAnimPlaying ? Strings.t("Stop", "إيقاف") : Strings.t("Play", "تشغيل"));
+                    glView.queueEvent(() -> NativeBridge.animSetPlaying(curAnimPlaying));
+                    if (curAnimPlaying) animHandler.post(animTickRunnable);
+                });
+                TextView clrK = chipButton(Strings.t("Clear", "مسح"), COL_BTN, Color.WHITE);
+                clrK.setOnClickListener(v -> runResultAndSync(NativeBridge::animClearSelected));
+                actRow.addView(addK, rowLp(1f));
+                actRow.addView(delK, rowLp(1f));
+                actRow.addView(playK, rowLp(1f));
+                actRow.addView(clrK, rowLp(0.8f));
+                box.addView(actRow);
+
+                // Quick frame jump strip (F1..F120)
+                HorizontalScrollView rulerScroll = new HorizontalScrollView(this);
+                rulerScroll.setHorizontalScrollBarEnabled(false);
+                LinearLayout rulerRow = new LinearLayout(this);
+                rulerRow.setPadding(0, dp(6), 0, dp(6));
+                for (final int f : new int[]{1, 10, 20, 30, 45, 60, 75, 90, 105, 120}) {
+                    TextView fb = chipButton("F" + f, COL_BTN, COL_ORANGE);
+                    fb.setOnClickListener(v -> {
+                        curAnimFrame = f;
+                        glView.queueRenderAction(() -> NativeBridge.animSetFrame(f));
+                        toast("Frame " + f);
+                    });
+                    rulerRow.addView(fb);
+                }
+                rulerScroll.addView(rulerRow);
+                box.addView(rulerScroll);
+
+                // Live track summary from Rust animation graph JSON
+                TextView tv = new TextView(this);
+                tv.setTypeface(Typeface.MONOSPACE);
+                tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.8f);
+                tv.setTextColor(0xFFD6E4F0);
+                tv.setBackground(roundBox(0xFF12151B, dp(6), 0x33FFFFFF));
+                tv.setPadding(dp(8), dp(8), dp(8), dp(8));
+                tv.setTextIsSelectable(true);
+                StringBuilder summary = new StringBuilder();
+                try {
+                    org.json.JSONObject obj = new org.json.JSONObject(json == null ? "{}" : json);
+                    org.json.JSONArray keys = obj.optJSONArray("keys");
+                    if (keys != null && keys.length() > 0) {
+                        summary.append("Keyframes (").append(keys.length()).append("):\n");
+                        for (int i = 0; i < Math.min(keys.length(), 40); i++) {
+                            org.json.JSONObject k = keys.optJSONObject(i);
+                            if (k != null) {
+                                summary.append("  ◆ F").append(k.optInt("f", k.optInt("frame", 0)))
+                                        .append("  ch=").append(k.optString("ch", k.optString("channel", "?")))
+                                        .append("  val=").append(String.format(Locale.ROOT, "%.2f", k.optDouble("v", k.optDouble("value", 0.0))))
+                                        .append('\n');
+                            }
+                        }
+                    } else {
+                        summary.append(Strings.t(
+                                "No keyframes yet. Tap [+ Key] above or use Turntable / Physics Bake.",
+                                "لا توجد مفاتيح حركة بعد. اضغط [+ مفتاح] بالأعلى أو استخدم دوران 360°."));
+                    }
+                } catch (Throwable t) {
+                    summary.append(json);
+                }
+                tv.setText(summary.toString());
+                ScrollView sv = new ScrollView(this);
+                sv.addView(tv);
+                box.addView(sv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(220)));
+
+                new AlertDialog.Builder(this)
+                        .setTitle(Strings.t("Dope Sheet (v6.7.0)", "جدول الحركة Dope Sheet (v6.7.0)"))
+                        .setView(box)
+                        .setPositiveButton(Strings.close(), null)
+                        .show();
+            });
+        });
     }
 
     private void applyUiTheme(int tid) {
@@ -6418,6 +6670,8 @@ public class MainActivity extends Activity {
             bg = 0xE60D111A; border = 0xFF2B3B55; // Midnight
         } else if (tid == 2) {
             bg = 0xE626323E; border = 0xFF4C6478; // Slate
+        } else if (tid == 3) {
+            bg = 0xF5000000; border = 0xFF222222; // OLED Black
         } else {
             bg = COL_PANEL; border = COL_PANEL_BORDER; // Dark Blender
         }

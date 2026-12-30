@@ -2923,3 +2923,17 @@ pub extern "system" fn Java_com_blenderrs_app_NativeBridge_exportBlenderSyncPy(
     });
     unsafe { new_jstring(env, &msg) }
 }
+
+#[no_mangle]
+pub extern "system" fn Java_com_blenderrs_app_NativeBridge_setCameraFov(
+    _env: JNIEnv,
+    _cls: JClass,
+    fov_deg: crate::jni_bridge::JFloat,
+) -> crate::jni_bridge::JFloat {
+    with_app(46.0f32, |app| {
+        let clamped = fov_deg.clamp(25.0, 90.0);
+        app.engine.camera.fovy_deg = clamped;
+        app.engine.status_message = format!("Camera FOV: {clamped:.0}°");
+        clamped
+    })
+}

@@ -1391,6 +1391,62 @@ impl BMesh {
         Ok(self.faces.len() - 1)
     }
 
+    /// v6.6.0: Fills a selected vertex loop with a clean radial grid fan around a centroid vertex.
+    pub fn grid_fill(&mut self, vert_ids: &[u32]) -> Result<usize, String> {
+        let mut unique: Vec<u32> = vert_ids
+            .iter()
+            .copied()
+            .filter(|&vi| (vi as usize) < self.verts.len())
+            .collect();
+        unique.sort_unstable();
+        unique.dedup();
+        if unique.len() < 3 {
+            return Err("Select at least 3 vertices for Grid Fill".to_string());
+        }
+        let center = unique
+            .iter()
+            .map(|&vi| self.verts[vi as usize].pos)
+            .fold(Vec3::ZERO, |a, b| a + b)
+            / (unique.len() as f32);
+
+        let mut n = Vec3::ZERO;
+        for i in 1..(unique.len() - 1) {
+            let a = self.verts[unique[0] as usize].pos;
+            let b = self.verts[unique[i] as usize].pos;
+            let c = self.verts[unique[i + 1] as usize].pos;
+            n += (b - a).cross(c - a);
+        }
+        n = n.normalized_or(Vec3::Y);
+        let ref_v = if n.y.abs() < 0.9 { Vec3::Y } else { Vec3::X };
+        let u = n.cross(ref_v).normalized_or(Vec3::X);
+        let v = n.cross(u).normalized_or(Vec3::Z);
+
+        unique.sort_by(|&a, &b| {
+            let da = self.verts[a as usize].pos - center;
+            let db = self.verts[b as usize].pos - center;
+            da.dot(v)
+                .atan2(da.dot(u))
+                .partial_cmp(&db.dot(v).atan2(db.dot(u)))
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+
+        let c_idx = self.verts.len() as u32;
+        self.verts.push(BMVert {
+            pos: center,
+            uv: crate::math::Vec2::new(0.5, 0.5),
+        });
+        let len = unique.len();
+        for i in 0..len {
+            let a = unique[i];
+            let b = unique[(i + 1) % len];
+            self.faces.push(BMFace {
+                verts: vec![a, b, c_idx],
+                smooth: self.smooth_shaded,
+            });
+        }
+        Ok(len)
+    }
+
     /// Bridges two disjoint selected edge loops with quad faces.
     pub fn bridge_edge_loops(&mut self, edges: &[(u32, u32)]) -> Result<usize, String> {
         if edges.len() < 6 {

@@ -1183,6 +1183,12 @@ impl Engine {
                     self.edit_sel_faces.clear();
                     msg = format!("Quadrangulated (-{merged} diagonals)");
                 }
+                13 => {
+                    let added = bm.grid_fill(&sel_verts)?;
+                    self.edit_element = SelectElement::Face;
+                    self.edit_sel_faces.clear();
+                    msg = format!("Grid Fill (+{added} faces)");
+                }
                 _ => {
                     need_sync = false;
                     return Err("Unknown BMesh operator".to_string());

@@ -289,6 +289,9 @@ public final class NativeBridge {
     public static native String exportDesktopBridgeV2Json();
     public static native String exportBlenderSyncPy();
 
+    // v6.6.0 & v6.7.0: Viewport Camera FOV Preference
+    public static native float setCameraFov(float fovDeg);
+
     public static native void undo();
     public static native void redo();
     public static native void onTrimMemory(int level);
