@@ -45,6 +45,7 @@ echo "==> Compiling Android resources with aapt2..."
     --manifest "$ROOT/android/AndroidManifest.xml" \
     -o "$APK_UNALIGNED" \
     --java "$BUILD_DIR/gen" \
+    -0 .mp4 \
     "$BUILD_DIR/compiled_res/res.zip" \
     --auto-add-overlay
 

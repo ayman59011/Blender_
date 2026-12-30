@@ -566,8 +566,8 @@ public class MainActivity extends Activity {
                     finishSplash.run();
                     return true;
                 });
-                // Sync guard: never exceed 4 seconds for Stage 2
-                animHandler.postDelayed(finishSplash, 4100);
+                // Sync guard slightly above the 4.011s MP4 duration so it never clips early
+                animHandler.postDelayed(finishSplash, 4500);
             } else {
                 // Clean 4-second white brand reveal until custom splash_video.mp4 is provided
                 final android.widget.ProgressBar bar = new android.widget.ProgressBar(
@@ -5802,7 +5802,7 @@ public class MainActivity extends Activity {
         card.addView(title);
 
         TextView sub = new TextView(this);
-        sub.setText(Strings.t("Pure Rust 3D Editor · v6.2.0", "محرر ثلاثي الأبعاد بـ Rust · v6.2.0"));
+        sub.setText(Strings.t("Pure Rust 3D Editor · v6.3.0", "محرر ثلاثي الأبعاد بـ Rust · v6.3.0"));
         sub.setTextColor(COL_MUTED);
         sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         sub.setPadding(0, dp(4), 0, dp(18));
