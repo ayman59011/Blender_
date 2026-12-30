@@ -324,6 +324,11 @@ public class MainActivity extends Activity {
     private Runnable pendingSearchJump;
     private int curTool = 0;
     private int curAxis = 0;
+    // v6.5.0: Live Logs Console & dynamic light button state
+    private final java.util.ArrayList<String> appLogs = new java.util.ArrayList<>();
+    private String lastLoggedStatus = "";
+    private int curLightCycle = 0;
+    private TextView topLightBtn;
 
     private static final float[][] COLOR_SWATCHES = new float[][]{
             {0.80f, 0.80f, 0.82f},
@@ -340,6 +345,12 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         Strings.load(this);
+        recordLog("SYS", "App started · v6.5.0");
+        final Thread.UncaughtExceptionHandler prevHandler = Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler((t, e) -> {
+            recordLog("ERR", "CRASH on " + t.getName() + ": " + e.toString());
+            if (prevHandler != null) prevHandler.uncaughtException(t, e);
+        });
 
         android.content.SharedPreferences uiPrefs = getSharedPreferences("bmrs_prefs", MODE_PRIVATE);
         topBarLayout = uiPrefs.getInt("top_bar_layout", 0);
@@ -1239,12 +1250,16 @@ public class MainActivity extends Activity {
             gridBtn.setOnClickListener(v -> runAndSync(NativeBridge::toggleGrid));
             topCompactSubRow.addView(gridBtn);
 
-            TextView lightBtn = chipButton(Strings.light(), COL_BTN, COL_TEXT);
-            lightBtn.setOnClickListener(v -> {
-                setTopGroupLabel(2, "Lgt");
+            topLightBtn = chipButton(Strings.light() + " " + (curLightCycle + 1), COL_BTN, COL_TEXT);
+            topLightBtn.setOnClickListener(v -> {
+                curLightCycle = (curLightCycle + 1) % 4;
+                String lbl = Strings.light() + " " + (curLightCycle + 1);
+                topLightBtn.setText(lbl);
+                setTopGroupLabel(2, "Lgt" + (curLightCycle + 1));
+                recordLog("ACT", "Light preset -> " + lbl);
                 runAndSync(NativeBridge::cycleLight);
             });
-            topCompactSubRow.addView(lightBtn);
+            topCompactSubRow.addView(topLightBtn);
         }
         syncState();
     }
@@ -3209,25 +3224,45 @@ public class MainActivity extends Activity {
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setBackground(roundBox(COL_PANEL, dp(8), COL_PANEL_BORDER));
-        bar.setPadding(dp(10), dp(3), dp(10), dp(3));
+        bar.setPadding(dp(8), dp(2), dp(6), dp(2));
 
         statsText = new TextView(this);
         statsText.setTextColor(COL_TEXT);
-        statsText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
+        statsText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.2f);
         statsText.setTypeface(Typeface.MONOSPACE);
         statsText.setSingleLine(true);
         statsText.setMaxLines(1);
+        statsText.setIncludeFontPadding(false);
         statsText.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        bar.addView(statsText, rowLp(1.1f));
+        bar.addView(statsText, rowLp(1.05f));
 
         statusText = new TextView(this);
         statusText.setTextColor(COL_ORANGE);
-        statusText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
+        statusText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.2f);
         statusText.setSingleLine(true);
         statusText.setMaxLines(1);
+        statusText.setIncludeFontPadding(false);
         statusText.setEllipsize(android.text.TextUtils.TruncateAt.END);
         statusText.setGravity(Gravity.END);
-        bar.addView(statusText, rowLp(0.9f));
+        bar.addView(statusText, rowLp(0.85f));
+
+        TextView logBtn = new TextView(this);
+        logBtn.setText(Strings.t("LOG", "سجل"));
+        logBtn.setTextColor(COL_CYAN);
+        logBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 8.8f);
+        logBtn.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        logBtn.setIncludeFontPadding(false);
+        logBtn.setGravity(Gravity.CENTER);
+        logBtn.setPadding(dp(7), dp(3), dp(7), dp(3));
+        logBtn.setBackground(roundBox(0xFF1F3640, dp(5), 0x662CE3F5));
+        LinearLayout.LayoutParams logLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        logLp.setMarginStart(dp(6));
+        logBtn.setLayoutParams(logLp);
+        logBtn.setOnClickListener(v -> showLogsDialog());
+        bar.addView(logBtn);
+
+        bar.setOnClickListener(v -> showLogsDialog());
 
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -3316,6 +3351,10 @@ public class MainActivity extends Activity {
                     "Obj:%d  Sel:%d  V:%d  T:%d  [%s]%s  %d FPS",
                     count, selCount, verts, tris, selName.isEmpty() ? "-" : selName, modeTag, fps));
             statusText.setText(status);
+            if (status != null && !status.isEmpty() && !status.equals(lastLoggedStatus)) {
+                lastLoggedStatus = status;
+                recordLog(status.toLowerCase(Locale.ROOT).contains("err") ? "ERR" : "STS", status);
+            }
 
             glView.setCurrentTool(tool);
             glView.setInteractionMode(curMode);
@@ -3686,12 +3725,17 @@ public class MainActivity extends Activity {
             highlightChip(orthoBtn, ortho);
             upAxisBtn.setText(curUpAxis == 1 ? "Z-Up" : "Y-Up");
             highlightChip(upAxisBtn, curUpAxis == 1);
+            gridBtn.setText(Strings.grid() + (grid ? " ✓" : " ✕"));
             highlightChip(gridBtn, grid);
             highlightChip(snapBtn, curSnapEnabled);
             if (topBarLayout != 1) {
                 spaceBtn.setText(curSpace == 1 ? Strings.localSpace() : Strings.worldSpace());
+                highlightChip(spaceBtn, curSpace == 1);
+            } else {
+                spaceBtn.setBackground(roundBox(
+                        curSpace == 1 ? 0xFF00838F : COL_BTN, dp(6),
+                        curSpace == 1 ? 0xFF4DD0E1 : 0x33FFFFFF));
             }
-            highlightChip(spaceBtn, curSpace == 1);
             highlightChip(multiBtn, curMultiSelect);
             undoBtn.setAlpha(canUndo ? 1.0f : 0.42f);
             redoBtn.setAlpha(canRedo ? 1.0f : 0.42f);
@@ -5410,12 +5454,16 @@ public class MainActivity extends Activity {
         tv.setTextColor(fg);
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         tv.setGravity(Gravity.CENTER);
+        tv.setSingleLine(true);
         tv.setMaxLines(1);
+        tv.setIncludeFontPadding(false);
         tv.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        tv.setPadding(dp(6), dp(6), dp(6), dp(6));
+        tv.setPadding(dp(7), dp(0), dp(7), dp(0));
+        tv.setMinHeight(dp(28));
         tv.setBackground(roundBox(bg, dp(6), 0x22FFFFFF));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(28));
+        lp.gravity = Gravity.CENTER_VERTICAL;
         lp.setMarginEnd(dp(4));
         tv.setLayoutParams(lp);
         return tv;
@@ -5537,8 +5585,100 @@ public class MainActivity extends Activity {
                 TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics());
     }
 
+    private void recordLog(String level, String msg) {
+        if (msg == null || msg.isEmpty()) return;
+        String ts = new java.text.SimpleDateFormat("HH:mm:ss.SSS", Locale.ROOT).format(new java.util.Date());
+        String line = "[" + ts + "] [" + level + "] " + msg;
+        synchronized (appLogs) {
+            if (appLogs.size() >= 300) {
+                appLogs.remove(0);
+            }
+            appLogs.add(line);
+        }
+    }
+
+    private String buildLogsText(int filterMode) {
+        // filterMode: 0=All, 1=Errors, 2=Actions/Toasts
+        StringBuilder sb = new StringBuilder();
+        synchronized (appLogs) {
+            for (String line : appLogs) {
+                if (filterMode == 1 && !line.contains("[ERR]") && !line.contains("FAIL") && !line.contains("CRASH")) {
+                    continue;
+                }
+                if (filterMode == 2 && !line.contains("[ACT]") && !line.contains("[UI]") && !line.contains("[STS]")) {
+                    continue;
+                }
+                sb.append(line).append('\n');
+            }
+        }
+        return sb.length() == 0 ? Strings.t("(No matching log entries yet)", "(لا توجد سجلات مطابقة بعد)") : sb.toString();
+    }
+
+    private void showLogsDialog() {
+        final int[] filter = {0};
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(10), dp(8), dp(10), dp(6));
+
+        LinearLayout filterRow = new LinearLayout(this);
+        filterRow.setOrientation(LinearLayout.HORIZONTAL);
+        final TextView logTv = new TextView(this);
+        logTv.setTypeface(Typeface.MONOSPACE);
+        logTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
+        logTv.setTextColor(0xFFD6E4F0);
+        logTv.setBackground(roundBox(0xFF12151B, dp(6), 0x33FFFFFF));
+        logTv.setPadding(dp(8), dp(8), dp(8), dp(8));
+        logTv.setTextIsSelectable(true);
+        logTv.setText(buildLogsText(0));
+
+        String[] fLabels = {Strings.t("All", "الكل"), Strings.t("Errors", "الأخطاء"), Strings.t("Actions", "الأحداث")};
+        final TextView[] fBtns = new TextView[3];
+        for (int i = 0; i < 3; i++) {
+            final int fi = i;
+            TextView b = chipButton(fLabels[i], i == 0 ? COL_ORANGE : COL_BTN, i == 0 ? 0xFF1A1B1E : Color.WHITE);
+            b.setOnClickListener(v -> {
+                filter[0] = fi;
+                for (int k = 0; k < 3; k++) {
+                    fBtns[k].setBackground(roundBox(k == fi ? COL_ORANGE : COL_BTN, dp(6), 0x33FFFFFF));
+                    fBtns[k].setTextColor(k == fi ? 0xFF1A1B1E : Color.WHITE);
+                }
+                logTv.setText(buildLogsText(fi));
+            });
+            fBtns[i] = b;
+            filterRow.addView(b, rowLp(1f));
+        }
+        box.addView(filterRow);
+
+        ScrollView sv = new ScrollView(this);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(320));
+        slp.topMargin = dp(6);
+        sv.addView(logTv);
+        box.addView(sv, slp);
+
+        new AlertDialog.Builder(this)
+                .setTitle(Strings.t("Live Logs & Diagnostics (v6.5.0)", "سجل الأحداث والتشخيص (v6.5.0)"))
+                .setView(box)
+                .setPositiveButton(Strings.t("Export .txt", "حفظ السجل"), (d, w) ->
+                        showSaveOrShareDialog("blender_rs_log.txt", "text/plain",
+                                buildLogsText(0).getBytes(StandardCharsets.UTF_8)))
+                .setNeutralButton(Strings.t("Copy", "نسخ"), (d, w) -> {
+                    android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                    if (cm != null) {
+                        cm.setPrimaryClip(android.content.ClipData.newPlainText("BlenderRS Logs", buildLogsText(filter[0])));
+                        Toast.makeText(this, Strings.t("Logs copied", "تم نسخ السجل"), Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .setNegativeButton(Strings.t("Clear", "مسح"), (d, w) -> {
+                    synchronized (appLogs) { appLogs.clear(); }
+                    recordLog("SYS", "Logs cleared");
+                })
+                .show();
+    }
+
     private void toast(String msg) {
         if (msg != null && !msg.isEmpty()) {
+            recordLog(msg.toLowerCase(Locale.ROOT).contains("err") || msg.toLowerCase(Locale.ROOT).contains("fail") ? "ERR" : "UI", msg);
             Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
         }
     }
@@ -5803,7 +5943,7 @@ public class MainActivity extends Activity {
         card.addView(title);
 
         TextView sub = new TextView(this);
-        sub.setText(Strings.t("Pure Rust 3D Editor · v6.4.0", "محرر ثلاثي الأبعاد بـ Rust · v6.4.0"));
+        sub.setText(Strings.t("Pure Rust 3D Editor · v6.5.0", "محرر ثلاثي الأبعاد بـ Rust · v6.5.0"));
         sub.setTextColor(COL_MUTED);
         sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         sub.setPadding(0, dp(4), 0, dp(18));
@@ -5887,6 +6027,7 @@ public class MainActivity extends Activity {
                 Strings.t("Profiler HUD & Shortcuts", "لوحة الأداء والاختصارات"),
                 Strings.t("Split View (Dual Camera)", "منظور مزدوج (Split View)"),
                 Strings.t("Settings & Brushes", "الإعدادات والفرش"),
+                Strings.t("Live Logs & Errors", "سجل الأحداث والأخطاء"),
                 Strings.t("Exit App", "خروج من التطبيق")
         };
         new AlertDialog.Builder(this)
@@ -5906,7 +6047,8 @@ public class MainActivity extends Activity {
                         case 10: toggleProfilerHud(); break;
                         case 11: showSplitViewDialog(2); break;
                         case 12: showSettingsDialog(); break;
-                        case 13: finish(); break;
+                        case 13: showLogsDialog(); break;
+                        case 14: finish(); break;
                     }
                 })
                 .setNegativeButton(Strings.cancel(), null)
